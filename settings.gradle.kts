@@ -111,16 +111,16 @@ val allReplayModVersions = listOf(
 )
 
 val targetVersion = providers.gradleProperty("replaymod.targetVersion").orNull
-val mc12110NeoForgePreprocessChain = listOf(
+val mc12111NeoForgePreprocessChain = listOf(
     "1.16.4", "1.17.1", "1.18.1", "1.18.2", "1.19", "1.19.1", "1.19.2", "1.19.3", "1.19.4",
     "1.20.1", "1.20.2", "1.20.4", "1.20.6", "1.21", "1.21.2", "1.21.4", "1.21.5", "1.21.7",
-    "1.21.10", "1.21.10-neoforge",
+    "1.21.10", "1.21.11", "1.21.11-neoforge",
 )
 val targetPreprocessChain = if (targetVersion == null) {
     null
 } else {
     require(targetVersion in allReplayModVersions) { "Unsupported replaymod.targetVersion: $targetVersion" }
-    if (targetVersion == "1.21.10-neoforge") mc12110NeoForgePreprocessChain else null
+    if (targetVersion == "1.21.11-neoforge") mc12111NeoForgePreprocessChain else null
 }
 val replayModVersions = targetPreprocessChain ?: allReplayModVersions
 val jGuiVersions = targetPreprocessChain ?: allJGuiVersions

@@ -508,19 +508,25 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         } else {
             detail = Text.translatable("replaymod.production.recording_saved.multiple", outputCount);
         }
-        SystemToast.show(MinecraftClient.getInstance().getToastManager(), RECORDING_SAVE_TOAST,
-                Text.translatable("replaymod.production.recording_saved"), detail);
+        showToast(RECORDING_SAVE_TOAST, Text.translatable("replaymod.production.recording_saved"), detail);
     }
 
     private void showRecordingSaveFailureToast() {
-        SystemToast.show(MinecraftClient.getInstance().getToastManager(), RECORDING_SAVE_TOAST,
-                Text.translatable("replaymod.production.save_failed"),
+        showToast(RECORDING_SAVE_TOAST, Text.translatable("replaymod.production.save_failed"),
                 Text.translatable("replaymod.production.save_failed.detail"));
     }
 
     private void showStateToast(String title, String detail) {
-        SystemToast.show(MinecraftClient.getInstance().getToastManager(), RECORDING_STATE_TOAST,
-                Text.translatable(title), Text.translatable(detail));
+        showToast(RECORDING_STATE_TOAST, Text.translatable(title), Text.translatable(detail));
+    }
+
+    /**
+     * Toasts lay out their text on creation, which uploads glyphs and therefore must happen on the render thread.
+     * State changes are also reported from the network and save threads.
+     */
+    private static void showToast(SystemToast.Type type, Text title, Text detail) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        mc.execute(() -> SystemToast.show(mc.getToastManager(), type, title, detail));
     }
 
     @Override

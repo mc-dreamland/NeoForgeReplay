@@ -20,9 +20,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class Mixin_ChromaKeyColorSky {
     //#if MC>=11800
     //$$ @Inject(
-            //#if MC==12110 && FABRIC<=0
+            //#if MC==12111 && FABRIC<=0
             //$$ // NeoForge patches the sky pass, so the vanilla lambda (method_62215) does not exist there
-            //$$ method = "lambda$addSkyPass$8(Lnet/minecraft/client/render/state/SkyRenderState;Lorg/joml/Matrix4f;Lcom/mojang/blaze3d/buffers/GpuBufferSlice;)V",
+            //$$ method = "lambda$addSkyPass$8(Lnet/minecraft/client/render/state/SkyRenderState;Lorg/joml/Matrix4f;Lcom/mojang/blaze3d/buffers/GpuBufferSlice;Lnet/minecraft/client/render/SkyRendering;)V",
             //#elseif MC>=12102
             //$$ method = "method_62215",
             //#elseif MC>=12005
@@ -45,7 +45,9 @@ public abstract class Mixin_ChromaKeyColorSky {
     //#else
     //$$ @Inject(method = "renderSky(FI)V", at = @At("HEAD"), cancellable = true)
     //#endif
-    //#if MC>=12111
+    //#if MC==12111 && FABRIC<=0
+    //$$ // NeoForge's lambda is an instance method
+    //#elseif MC>=12111
     //$$ static
     //#endif
     private void chromaKeyingSky(CallbackInfo ci) {

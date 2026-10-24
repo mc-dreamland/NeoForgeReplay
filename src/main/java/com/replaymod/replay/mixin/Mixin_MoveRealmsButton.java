@@ -13,6 +13,8 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 public abstract class Mixin_MoveRealmsButton {
     //#if MC >= 26.1
     //$$ private static final String REALMS_INIT = "Lcom/mojang/realmsclient/gui/screens/RealmsNotificationsScreen;init(II)V";
+    //#elseif MC>=12111
+    //$$ private static final String REALMS_INIT = "Lnet/minecraft/client/realms/gui/screen/RealmsNotificationsScreen;init(II)V";
     //#elseif MC>=11901
     //$$ private static final String REALMS_INIT = "Lnet/minecraft/client/realms/gui/screen/RealmsNotificationsScreen;init(Lnet/minecraft/client/MinecraftClient;II)V";
     //#else
@@ -22,7 +24,7 @@ public abstract class Mixin_MoveRealmsButton {
     @ModifyArg(
             method = "init",
             at = @At(value = "INVOKE", target = REALMS_INIT),
-            //#if MC >= 26.1
+            //#if MC>=12111
             //$$ index = 1
             //#else
             index = 2

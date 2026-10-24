@@ -1,7 +1,7 @@
 [submodule "jGui"]
 	path = jGui
 	url = git@github.com:mc-dreamland/jGui.git
-	branch = 1.21.10
+	branch = 1.21.11
 
 [submodule "src/main/resources/assets/replaymod/lang"]
 	path = src/main/resources/assets/replaymod/lang

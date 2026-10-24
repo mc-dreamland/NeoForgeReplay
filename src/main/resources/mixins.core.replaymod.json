@@ -24,7 +24,7 @@
     //#endif
     "MixinKeyboardListener",
     "MixinMinecraft",
-    //#if MC==12110 && FABRIC<=0
+    //#if MC==12111 && FABRIC<=0
     //$$ "MixinClientCommonNetworkHandlerProductionRecording",
     //$$ "MixinMinecraftProductionTransition",
     //#endif
