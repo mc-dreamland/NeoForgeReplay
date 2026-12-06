@@ -56,7 +56,6 @@
     //$$ "MixinEntityRenderer",
     //$$ "MixinFMLClientHandler",
     //#endif
-    "MixinKeyboardListener",
     "MixinPlayerControllerMP",
     "Mixin_CreateReplayCamera",
     "MixinRenderItem",

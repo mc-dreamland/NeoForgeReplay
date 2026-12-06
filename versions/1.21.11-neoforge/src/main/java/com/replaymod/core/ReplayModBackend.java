@@ -2,6 +2,8 @@ package com.replaymod.core;
 
 import com.replaymod.core.utils.Restrictions;
 import com.replaymod.core.versions.LangResourcePack;
+import com.replaymod.recording.control.RecordingControlPayload;
+import com.replaymod.replay.production.ProductionReplaySessionController;
 import net.minecraft.SharedConstants;
 import net.minecraft.resource.ResourcePack;
 import net.minecraft.resource.ResourcePackInfo;
@@ -39,6 +41,9 @@ public class ReplayModBackend {
         PayloadRegistrar registrar = event.registrar("1").optional();
         registrar.playToClient(Restrictions.ID, Restrictions.CODEC, (payload, context) -> {});
         registrar.configurationToClient(Restrictions.ID, Restrictions.CODEC, (payload, context) -> {});
+        // Handlers run on the client thread
+        registrar.playToClient(RecordingControlPayload.ID, RecordingControlPayload.CODEC, (payload, context) ->
+                ProductionReplaySessionController.getInstance().onServerRecordingControl(payload));
     }
 
     private void registerKeyMappings(RegisterKeyMappingsEvent event) {

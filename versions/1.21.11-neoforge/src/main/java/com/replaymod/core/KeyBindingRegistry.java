@@ -10,6 +10,7 @@ import com.replaymod.core.events.KeyBindingEventCallback;
 import com.replaymod.core.events.KeyEventCallback;
 import com.replaymod.core.versions.LangResourcePack;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.crash.CrashReport;
 import net.minecraft.util.crash.CrashReportSection;
@@ -48,17 +49,18 @@ public class KeyBindingRegistry extends EventRegistrations {
         return binding;
     }
 
-    private Binding registerKeyBinding(String name, int keyCode, boolean onlyInRepay) {
+    /**
+     * Every binding starts out unbound; {@code defaultKeyCode} is the upstream default and only kept so shared module
+     * code can stay unchanged. Players assign keys in the vanilla controls screen.
+     */
+    private Binding registerKeyBinding(String name, int defaultKeyCode, boolean onlyInRepay) {
         Binding binding = bindings.get(name);
         if (binding == null) {
-            if (keyCode == 0) {
-                keyCode = -1;
-            }
             Identifier id = identifier(MOD_ID, name.substring(LangResourcePack.LEGACY_KEY_PREFIX.length()));
             String key = String.format("key.%s.%s", id.getNamespace(), id.getPath());
             // Create the KeyBinding; actual registration with NeoForge happens in
             // ReplayModBackend via RegisterKeyMappingsEvent.
-            KeyBinding keyBinding = new KeyBinding(key, keyCode, CATEGORY);
+            KeyBinding keyBinding = new KeyBinding(key, InputUtil.UNKNOWN_KEY.getCode(), CATEGORY);
             binding = new Binding(name, keyBinding);
             bindings.put(name, binding);
             if (onlyInRepay) {

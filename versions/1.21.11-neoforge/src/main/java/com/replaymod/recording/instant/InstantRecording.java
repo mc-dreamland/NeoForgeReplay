@@ -48,8 +48,10 @@ public final class InstantRecording {
     /**
      * Must be called on the client thread. {@code onStarted} is called on the client thread once the initial state has
      * been written and the recorder is live, or with {@code null} if starting failed after this method returned.
+     * {@code packetFilter} (nullable) inspects every packet the recorder receives once attached.
      */
     public static StartResult start(ReplayMod core, ConnectionEventHandler connectionEventHandler,
+                                    PacketListener.InboundPacketFilter packetFilter,
                                     Consumer<PacketListener> onStarted) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.world == null || mc.player == null || mc.getNetworkHandler() == null
@@ -95,6 +97,9 @@ public final class InstantRecording {
             return StartResult.FAILED;
         }
         packetsBeforePlay.forEach(listener::save);
+        listener.setInboundPacketFilter(packetFilter);
+        // Like every other way a recording ends here, losing the connection saves it without asking
+        listener.setSavingGuiOnDisconnect(false);
 
         Channel channel = listener.getChannel();
         channel.eventLoop().execute(() -> {

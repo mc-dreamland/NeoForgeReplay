@@ -64,6 +64,21 @@ if (platform.isLegacyForge) {
     }
 }
 
+if (platform.isNeoForge && !platform.isUnobfuscated) {
+    loom {
+        // Dev runtime uses named (Yarn) Minecraft classes; the refmap maps to production names and must not apply.
+        runs.named("client") {
+            property("mixin.env.disableRefMap", "true")
+        }
+        // jGui ships inside the replaymod jar in production; group it into the same dev mod so that
+        // mixins.jgui.json (declared in neoforge.mods.toml) is found and registered.
+        mods.create("replaymod") {
+            sourceSet(sourceSets.main.get())
+            sourceSet("main", jGui)
+        }
+    }
+}
+
 repositories {
     mavenLocal()
     maven("https://repo.spongepowered.org/maven/")
@@ -106,7 +121,7 @@ dependencies {
         "1.21.11-neoforge" to "net.fabricmc:yarn:1.21.11+build.4:v2",
     )[project.name]
     if (yarnWithNeoForgeFixes != null) {
-        mappings(loom.layered {
+        "mappings"(loom.layered {
             mappings(yarnWithNeoForgeFixes)
             mappings(file("neoforge-mapping-fixes.tiny"))
         })
@@ -196,10 +211,6 @@ dependencies {
 
     implementation(shadow("com.googlecode.mp4parser:isoparser:1.1.7")!!)
     implementation(shadow("org.apache.commons:commons-exec:1.3")!!)
-    implementation(shadow("com.google.apis:google-api-services-youtube:v3-rev178-1.22.0")!!)
-    implementation(shadow("com.google.api-client:google-api-client-gson:1.20.0")!!)
-    implementation(shadow("com.google.api-client:google-api-client-java6:1.20.0")!!)
-    implementation(shadow("com.google.oauth-client:google-oauth-client-jetty:1.20.0")!!)
 
     val lwjgl by configurations.creating
     for (suffix in listOf("", ":natives-linux", ":natives-windows", ":natives-macos", ":natives-macos-arm64")) {

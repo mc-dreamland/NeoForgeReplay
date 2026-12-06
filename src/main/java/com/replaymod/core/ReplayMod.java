@@ -9,7 +9,6 @@ import com.replaymod.core.versions.MCVer;
 import com.replaymod.core.versions.scheduler.Scheduler;
 import com.replaymod.core.versions.scheduler.SchedulerImpl;
 import com.replaymod.editor.ReplayModEditor;
-import com.replaymod.extras.ReplayModExtras;
 import com.replaymod.recording.ReplayModRecording;
 import com.replaymod.render.ReplayModRender;
 import com.replaymod.replay.ReplayModReplay;
@@ -105,7 +104,6 @@ public class ReplayMod implements Module, Scheduler {
         modules.add(new ReplayModRender(this));
         modules.add(new ReplayModSimplePathing(this));
         modules.add(new ReplayModEditor(this));
-        modules.add(new ReplayModExtras(this));
         modules.add(new ReplayModCompat());
 
         settingsRegistry.register();

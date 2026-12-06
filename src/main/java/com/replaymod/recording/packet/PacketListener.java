@@ -140,6 +140,16 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
     private final AtomicReference<Throwable> saveFailure = new AtomicReference<>();
     private volatile boolean acceptingPackets = true;
 
+    /**
+     * Optional version-specific inspection of decoded inbound packets, see {@link InboundPacketFilter}.
+     * Set before the recorder is attached to the pipeline.
+     */
+    private InboundPacketFilter inboundPacketFilter;
+    /** Set on the netty thread once {@link #inboundPacketFilter} stopped this recording; nothing after is saved. */
+    private volatile boolean stoppedByFilter;
+    /** Whether a recording ended by the connection closing shows the saving/rename GUI. */
+    private boolean savingGuiOnDisconnect = true;
+
     public PacketListener(ReplayMod core, Channel channel, Path outputPath, ReplayFile replayFile, ReplayMetaData metaData) throws IOException {
         this.core = core;
         this.channel = channel;
@@ -202,21 +212,7 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
         // Otherwise, injected packets may end up further down the packet stream than they were supposed to and other
         // inbound packets which may rely on the injected packet would behave incorrectly when played back.
         if (!mc.isOnThread()) {
-            // Note that we must use the same queue as regular packets, otherwise stuff will be out of order!
-            //#if MC>=12109
-            //$$ mc.getPacketApplyBatcher().add(channel.pipeline().get(ClientConnection.class).getPacketListener(), new net.minecraft.network.packet.Packet<>() {
-            //$$     @Override
-            //$$     public net.minecraft.network.packet.PacketType<? extends net.minecraft.network.packet.Packet<net.minecraft.network.listener.PacketListener>> getPacketType() {
-            //$$         return null;
-            //$$     }
-            //$$     @Override
-            //$$     public void apply(net.minecraft.network.listener.PacketListener listener) {
-            //$$         save(packet);
-            //$$     }
-            //$$ });
-            //#else
-            mc.send(() -> save(packet));
-            //#endif
+            runInPacketOrder(() -> save(packet));
             return;
         }
         try {
@@ -260,9 +256,31 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
         }
     }
 
+    /**
+     * Runs the task on the main thread, after every inbound packet received so far has been applied (and saved).
+     * Must be called from the netty thread.
+     */
+    private void runInPacketOrder(Runnable task) {
+        // Note that we must use the same queue as regular packets, otherwise stuff will be out of order!
+        //#if MC>=12109
+        //$$ mc.getPacketApplyBatcher().add(channel.pipeline().get(ClientConnection.class).getPacketListener(), new net.minecraft.network.packet.Packet<>() {
+        //$$     @Override
+        //$$     public net.minecraft.network.packet.PacketType<? extends net.minecraft.network.packet.Packet<net.minecraft.network.listener.PacketListener>> getPacketType() {
+        //$$         return null;
+        //$$     }
+        //$$     @Override
+        //$$     public void apply(net.minecraft.network.listener.PacketListener listener) {
+        //$$         task.run();
+        //$$     }
+        //$$ });
+        //#else
+        mc.send(task);
+        //#endif
+    }
+
     @Override
     public void channelInactive(ChannelHandlerContext ctx) {
-        beginFinish(true, false);
+        beginFinish(savingGuiOnDisconnect, false);
     }
 
     /**
@@ -614,6 +632,21 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
         return channel;
     }
 
+    /**
+     * Must be called before the recorder is attached to the channel pipeline.
+     */
+    public void setInboundPacketFilter(InboundPacketFilter inboundPacketFilter) {
+        this.inboundPacketFilter = inboundPacketFilter;
+    }
+
+    /**
+     * Whether the saving/rename GUI is shown when the connection closes. Without it, the recording is moved to the
+     * replay folder directly, like {@code finishRecording(false)}. Must be called before the recorder is attached.
+     */
+    public void setSavingGuiOnDisconnect(boolean savingGuiOnDisconnect) {
+        this.savingGuiOnDisconnect = savingGuiOnDisconnect;
+    }
+
     public class DecodedPacketListener extends ChannelDuplexHandler {
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
@@ -626,6 +659,27 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
                 super.channelRead(ctx, msg);
                 return;
             }
+
+            InboundPacketFilter filter = inboundPacketFilter;
+            if (filter != null && !stoppedByFilter) {
+                InboundPacketFilter.Verdict verdict = filter.inspect(PacketListener.this, msg);
+                if (verdict == InboundPacketFilter.Verdict.STOP) {
+                    stoppedByFilter = true;
+                    runInPacketOrder(() -> {
+                        acceptingPackets = false;
+                        filter.stopped(PacketListener.this);
+                    });
+                }
+                if (verdict != InboundPacketFilter.Verdict.RECORD) {
+                    super.channelRead(ctx, msg);
+                    return;
+                }
+            }
+            if (stoppedByFilter) {
+                super.channelRead(ctx, msg);
+                return;
+            }
+
             //#if MC<10904
             //$$ if (msg instanceof S46PacketSetCompressionLevel) {
             //$$     super.channelRead(ctx, msg);
@@ -699,6 +753,32 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
             //#endif
 
             super.write(ctx, msg, promise);
+        }
+    }
+
+    /**
+     * Lets version-specific code exclude packets from recordings or end a recording right before a packet, without
+     * any of that packet (or later ones) ending up in the replay.
+     */
+    public interface InboundPacketFilter {
+        /**
+         * Called on the netty thread for every decoded inbound packet of an active recording.
+         */
+        Verdict inspect(PacketListener listener, Object packet);
+
+        /**
+         * Called on the main thread after a {@link Verdict#STOP} verdict, once every packet received before the
+         * stopping packet has been saved. The recorder no longer accepts packets at this point but still has to be
+         * finished by the caller.
+         */
+        void stopped(PacketListener listener);
+
+        enum Verdict {
+            RECORD,
+            /** Do not record this packet. */
+            SKIP,
+            /** Stop recording; neither this packet nor any later one is recorded. */
+            STOP,
         }
     }
 }

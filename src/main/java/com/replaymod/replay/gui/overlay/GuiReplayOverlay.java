@@ -7,6 +7,7 @@ import com.replaymod.core.versions.MCVer.Keyboard;
 import com.replaymod.replay.ReplayHandler;
 import com.replaymod.replay.ReplayModReplay;
 import com.replaymod.replay.ReplaySender;
+import com.replaymod.replay.ReplaySessionHooks;
 import de.johni0702.minecraft.gui.GuiRenderer;
 import de.johni0702.minecraft.gui.RenderInfo;
 import de.johni0702.minecraft.gui.container.AbstractGuiOverlay;
@@ -52,6 +53,9 @@ public class GuiReplayOverlay extends AbstractGuiOverlay<GuiReplayOverlay> {
     }.setSize(20, 20).setTexture(ReplayMod.TEXTURE, TEXTURE_SIZE).setTooltip(new GuiTooltip());
     public final GuiSlider speedSlider = new GuiSlider().setSize(100, 20).setSteps(37); // 0.0 is not included
     public final GuiMarkerTimeline timeline;
+    /** Leaves the replay without needing the pause screen (which other mods may replace). */
+    public final GuiButton exitButton = new GuiButton(this).setSize(20, 20).setLabel("X")
+            .setTooltip(new GuiTooltip().setI18nText("replaymod.gui.exit"));
 
     /**
      * This is not used by the replay module itself but may be used by other modules/extras to show
@@ -77,11 +81,16 @@ public class GuiReplayOverlay extends AbstractGuiOverlay<GuiReplayOverlay> {
             @Override
             protected void layout(GuiReplayOverlay container, int width, int height) {
                 pos(topPanel, 10, 10);
-                size(topPanel, width - 20, 20);
+                size(topPanel, width - 20 - 25, 20);
+                pos(exitButton, width - 10 - 20, 10);
 
                 pos(statusIndicatorPanel, width / 2, height - 21);
                 width(statusIndicatorPanel, width / 2 - 5);
             }
+        });
+        exitButton.onClick(() -> {
+            exitButton.setDisabled();
+            ReplaySessionHooks.exitReplay(replayHandler);
         });
 
         playPauseButton.setSpriteUV(new ReadablePoint() {

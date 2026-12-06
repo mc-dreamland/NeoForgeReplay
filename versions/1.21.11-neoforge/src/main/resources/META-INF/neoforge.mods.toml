@@ -42,8 +42,6 @@ issueTrackerURL = "https://github.com/ReplayMod/ReplayMod/issues"
 [[mixins]]
     config = "mixins.render.blend.replaymod.json"
 [[mixins]]
-    config = "mixins.extras.playeroverview.replaymod.json"
-[[mixins]]
     config = "mixins.compat.shaders.replaymod.json"
 [[mixins]]
     config = "mixins.jgui.json"

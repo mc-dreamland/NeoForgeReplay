@@ -10,6 +10,7 @@ import de.johni0702.minecraft.gui.utils.lwjgl.Point;
 import de.johni0702.minecraft.gui.versions.callbacks.InitScreenCallback;
 import de.johni0702.minecraft.gui.versions.callbacks.RenderHudCallback;
 import com.replaymod.replay.ReplayModReplay;
+import com.replaymod.replay.ReplaySessionHooks;
 import com.replaymod.replay.gui.screen.GuiReplayViewer;
 import com.replaymod.replay.production.ProductionReplaySessionController;
 import com.replaymod.replay.production.ReplaySessionState;
@@ -20,6 +21,7 @@ import net.minecraft.client.gui.screen.GameMenuScreen;
 import net.minecraft.client.gui.screen.TitleScreen;
 import net.minecraft.client.gui.screen.multiplayer.MultiplayerScreen;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.option.OptionsScreen;
 import net.minecraft.client.gui.widget.ClickableWidget;
 
 //#if MC>=12000
@@ -63,7 +65,7 @@ public class GuiHandler extends EventRegistrations {
     private static final int BUTTON_EXIT_REPLAY = 17890235;
     private static final int BUTTON_RECORDING = 17890236;
     private static final int BUTTON_INGAME_REPLAY_VIEWER = 17890237;
-    private static final int BUTTON_RECORDING_ENGINE = 17890238;
+    private static final int BUTTON_OPTIONS_REPLAY_CENTER = 17890238;
     private static final int PRODUCTION_CONTROLS_X = 8;
     private static final int PRODUCTION_CONTROLS_Y = 8;
     private static final int PRODUCTION_CONTROL_SIZE = 20;
@@ -207,19 +209,38 @@ public class GuiHandler extends EventRegistrations {
             return;
         }
         if (buttonList.stream().anyMatch(button -> button instanceof InjectedButton injected
-                && (injected.id == BUTTON_RECORDING_ENGINE || injected.id == BUTTON_RECORDING
-                || injected.id == BUTTON_INGAME_REPLAY_VIEWER))) {
+                && (injected.id == BUTTON_RECORDING || injected.id == BUTTON_INGAME_REPLAY_VIEWER))) {
             return;
         }
 
-        int groupWidth = productionEngineButtonWidth()
-                + PRODUCTION_CONTROL_GAP + productionRecordingButtonWidth(guiScreen, controller.getState())
+        int groupWidth = productionRecordingButtonWidth(guiScreen, controller.getState())
                 + PRODUCTION_CONTROL_GAP + PRODUCTION_CONTROL_SIZE;
         int y = findProductionControlsY(guiScreen, buttonList, groupWidth);
         ProductionControls controls = new ProductionControls(guiScreen, PRODUCTION_CONTROLS_X, y);
-        buttonList.add(controls.engineButton);
         buttonList.add(controls.recordingButton);
         buttonList.add(controls.replayViewerButton);
+    }
+
+    { on(InitScreenCallback.EVENT, this::injectIntoOptionsScreen); }
+    private void injectIntoOptionsScreen(Screen guiScreen, Collection<ClickableWidget> buttonList) {
+        if (!(guiScreen instanceof OptionsScreen) || mod.getReplayHandler() != null) {
+            return;
+        }
+        // Right of "Music & Sounds" (4th button of the options grid); top right if another mod removed it
+        Optional<ClickableWidget> sounds = buttonList.stream()
+                .filter(b -> b.getMessage().getContent() instanceof TranslatableTextContent t
+                        && t.getKey().equals("options.sounds"))
+                .findFirst();
+        int x = sounds.map(b -> b.getX() + b.getWidth() + PRODUCTION_CONTROL_GAP)
+                .orElse(guiScreen.width - PRODUCTION_CONTROLS_X - PRODUCTION_CONTROL_SIZE);
+        int y = sounds.map(b -> b.getY() + (b.getHeight() - PRODUCTION_CONTROL_SIZE) / 2)
+                .orElse(PRODUCTION_CONTROLS_Y);
+        ReplayCenterButton button = new ReplayCenterButton(guiScreen, BUTTON_OPTIONS_REPLAY_CENTER, x, y);
+        // Leaving a live server for the replay viewer is only supported for multiplayer (see canOpenReplayCenter)
+        button.active = MinecraftClient.getInstance().world == null
+                || ProductionReplaySessionController.getInstance().canOpenReplayCenter();
+        button.setTooltip(Tooltip.of(Text.translatable("replaymod.production.replay_center")));
+        buttonList.add(button);
     }
 
     private int findProductionControlsY(Screen screen, Collection<ClickableWidget> buttons, int groupWidth) {
@@ -246,7 +267,7 @@ public class GuiHandler extends EventRegistrations {
     }
 
     private static int productionRecordingButtonWidth(Screen screen, ReplaySessionState state) {
-        if (state == ReplaySessionState.LIVE_ENGINE_DISABLED || state == ReplaySessionState.LIVE_READY) {
+        if (!isRecordingExpanded(state)) {
             return PRODUCTION_CONTROL_SIZE;
         }
         int desiredWidth = MinecraftClient.getInstance().textRenderer.getWidth(
@@ -258,9 +279,13 @@ public class GuiHandler extends EventRegistrations {
         return Math.max(PRODUCTION_CONTROL_SIZE, Math.min(desiredWidth, maxWidth));
     }
 
+    private static boolean isRecordingExpanded(ReplaySessionState state) {
+        return state == ReplaySessionState.LIVE_RECORDING || state == ReplaySessionState.LIVE_PAUSED
+                || state == ReplaySessionState.FINALIZING_RECORDING;
+    }
+
     private static String recordingLabelKey(ReplaySessionState state) {
         return switch (state) {
-            case RECORDING_TRANSFER -> "replaymod.production.reconnecting_recording";
             case LIVE_RECORDING -> "replaymod.production.recording_active_action";
             case LIVE_PAUSED -> "replaymod.production.recording_paused_action";
             case FINALIZING_RECORDING -> "replaymod.production.saving_recording";
@@ -268,16 +293,10 @@ public class GuiHandler extends EventRegistrations {
         };
     }
 
-    private static int productionEngineButtonWidth() {
-        return MinecraftClient.getInstance().textRenderer.getWidth(
-                Text.translatable("replaymod.production.recording_engine")) + 28;
-    }
-
     private final class ProductionControls {
         private final Screen screen;
         private final int x;
         private final int y;
-        private final ProductionEngineButton engineButton;
         private final ProductionRecordingButton recordingButton;
         private final ProductionReplayViewerButton replayViewerButton;
         private ReplaySessionState renderedState;
@@ -287,7 +306,6 @@ public class GuiHandler extends EventRegistrations {
             this.screen = screen;
             this.x = x;
             this.y = y;
-            this.engineButton = new ProductionEngineButton(this);
             this.recordingButton = new ProductionRecordingButton(this);
             this.replayViewerButton = new ProductionReplayViewerButton(this);
             refresh();
@@ -300,30 +318,18 @@ public class GuiHandler extends EventRegistrations {
                 return;
             }
             renderedState = state;
-            recordingExpanded = state != ReplaySessionState.LIVE_ENGINE_DISABLED
-                    && state != ReplaySessionState.LIVE_READY;
-
-            engineButton.checked = controller.isEngineCheckboxChecked();
-            engineButton.setWidth(productionEngineButtonWidth());
-            engineButton.setX(x);
-            engineButton.setY(y);
-            engineButton.active = controller.canToggleEngine();
-            engineButton.setTooltip(Tooltip.of(Text.translatable(engineButton.checked
-                    ? "replaymod.production.recording_engine.enabled.tooltip"
-                    : "replaymod.production.recording_engine.disabled.tooltip")));
+            recordingExpanded = isRecordingExpanded(state);
 
             String recordingLabel = recordingLabelKey(state);
             recordingButton.setMessage(Text.translatable(recordingLabel));
             recordingButton.setWidth(productionRecordingButtonWidth(screen, state));
-            recordingButton.setX(x + engineButton.getWidth() + PRODUCTION_CONTROL_GAP);
+            recordingButton.setX(x);
             recordingButton.setY(y);
-            recordingButton.active = state == ReplaySessionState.LIVE_ENGINE_DISABLED
-                    || state == ReplaySessionState.LIVE_READY
+            recordingButton.active = state == ReplaySessionState.LIVE_IDLE
                     || state == ReplaySessionState.LIVE_RECORDING
                     || state == ReplaySessionState.LIVE_PAUSED;
             String recordingTooltip = switch (state) {
-                case LIVE_ENGINE_DISABLED -> "replaymod.production.start_recording.tooltip";
-                case LIVE_READY -> "replaymod.production.start_recording.ready.tooltip";
+                case LIVE_IDLE -> "replaymod.production.start_recording.tooltip";
                 case LIVE_RECORDING, LIVE_PAUSED -> "replaymod.production.recording_actions.tooltip";
                 default -> recordingLabel;
             };
@@ -334,39 +340,6 @@ public class GuiHandler extends EventRegistrations {
             replayViewerButton.setY(y);
             replayViewerButton.active = controller.canOpenReplayCenter();
             replayViewerButton.setTooltip(Tooltip.of(Text.translatable("replaymod.production.replay_center")));
-        }
-    }
-
-    private final class ProductionEngineButton extends InjectedButton {
-        private final ProductionControls controls;
-        private boolean checked;
-
-        private ProductionEngineButton(ProductionControls controls) {
-            super(controls.screen, BUTTON_RECORDING_ENGINE, controls.x, controls.y,
-                    productionEngineButtonWidth(), PRODUCTION_CONTROL_SIZE,
-                    "replaymod.production.recording_engine", null, GuiHandler.this::onButton);
-            this.controls = controls;
-        }
-
-        @Override
-        protected void drawIcon(DrawContext context, int mouseX, int mouseY, float delta) {
-            controls.refresh();
-            super.drawIcon(context, mouseX, mouseY, delta);
-
-            int boxX = getX() + 5;
-            int boxY = getY() + 5;
-            context.fill(boxX, boxY, boxX + 10, boxY + 10, 0xffd0d0d0);
-            context.fill(boxX + 1, boxY + 1, boxX + 9, boxY + 9, 0xff202020);
-            if (checked) {
-                context.fill(boxX + 2, boxY + 5, boxX + 4, boxY + 7, 0xffffffff);
-                context.fill(boxX + 4, boxY + 6, boxX + 6, boxY + 8, 0xffffffff);
-                context.fill(boxX + 6, boxY + 3, boxX + 8, boxY + 7, 0xffffffff);
-            }
-        }
-
-        @Override
-        protected void drawLabel(DrawnTextConsumer drawer) {
-            drawer.text(getMessage(), getX() + 20, getX() + getWidth() - 4, getY(), getY() + getHeight());
         }
     }
 
@@ -405,20 +378,15 @@ public class GuiHandler extends EventRegistrations {
         }
     }
 
-    private final class ProductionReplayViewerButton extends InjectedButton {
-        private final ProductionControls controls;
-
-        private ProductionReplayViewerButton(ProductionControls controls) {
-            super(controls.screen, BUTTON_INGAME_REPLAY_VIEWER,
-                    controls.x + PRODUCTION_CONTROL_SIZE + PRODUCTION_CONTROL_GAP, controls.y,
-                    PRODUCTION_CONTROL_SIZE, PRODUCTION_CONTROL_SIZE,
+    /** Icon-only button opening the Replay Center ({@link GuiReplayViewer}). */
+    private class ReplayCenterButton extends InjectedButton {
+        private ReplayCenterButton(Screen screen, int id, int x, int y) {
+            super(screen, id, x, y, PRODUCTION_CONTROL_SIZE, PRODUCTION_CONTROL_SIZE,
                     "replaymod.production.replay_center", null, GuiHandler.this::onButton);
-            this.controls = controls;
         }
 
         @Override
         protected void drawIcon(DrawContext context, int mouseX, int mouseY, float delta) {
-            controls.refresh();
             super.drawIcon(context, mouseX, mouseY, delta);
 
             MinecraftGuiRenderer renderer = new MinecraftGuiRenderer(context);
@@ -430,6 +398,22 @@ public class GuiHandler extends EventRegistrations {
         @Override
         protected void drawLabel(DrawnTextConsumer drawer) {
             // The semantic message remains available for narration and tooltips.
+        }
+    }
+
+    private final class ProductionReplayViewerButton extends ReplayCenterButton {
+        private final ProductionControls controls;
+
+        private ProductionReplayViewerButton(ProductionControls controls) {
+            super(controls.screen, BUTTON_INGAME_REPLAY_VIEWER,
+                    controls.x + PRODUCTION_CONTROL_SIZE + PRODUCTION_CONTROL_GAP, controls.y);
+            this.controls = controls;
+        }
+
+        @Override
+        protected void drawIcon(DrawContext context, int mouseX, int mouseY, float delta) {
+            controls.refresh();
+            super.drawIcon(context, mouseX, mouseY, delta);
         }
     }
 
@@ -792,27 +776,21 @@ public class GuiHandler extends EventRegistrations {
             ProductionReplaySessionController controller = ProductionReplaySessionController.getInstance();
             if (button.id == BUTTON_EXIT_REPLAY && mod.getReplayHandler() != null) {
                 button.active = false;
-                if (controller.isManagedReplaySession()) {
-                    controller.requestExitReplay();
-                } else {
-                    try {
-                        mod.getReplayHandler().endReplay();
-                    } catch (IOException e) {
-                        LOGGER.error("Failed to close replay", e);
-                    }
-                }
-            } else if (button.id == BUTTON_RECORDING_ENGINE && mod.getReplayHandler() == null) {
-                controller.requestSetEngineEnabled(!controller.isEngineCheckboxChecked(), guiScreen);
+                ReplaySessionHooks.exitReplay(mod.getReplayHandler());
             } else if (button.id == BUTTON_RECORDING && mod.getReplayHandler() == null) {
                 ReplaySessionState state = controller.getState();
                 if (state == ReplaySessionState.LIVE_RECORDING || state == ReplaySessionState.LIVE_PAUSED) {
                     controller.requestRecordingActions(guiScreen);
                 } else {
-                    controller.requestStartRecording(guiScreen);
+                    controller.startRecording();
                 }
             } else if (button.id == BUTTON_INGAME_REPLAY_VIEWER && mod.getReplayHandler() == null) {
                 new GuiReplayViewer(mod).display();
             }
+        }
+
+        if (guiScreen instanceof OptionsScreen && button.id == BUTTON_OPTIONS_REPLAY_CENTER) {
+            new GuiReplayViewer(mod).display();
         }
     }
 

@@ -34,7 +34,8 @@ import static de.johni0702.minecraft.gui.versions.MCVer.identifier;
 
 /**
  * Resource pack which on-the-fly converts pre-1.13 language files into 1.13 json format.
- * Also duplicates {@code replaymod.input.*} bindings to {@code key.replaymod.*} as convention.
+ * Also duplicates {@code replaymod.input.*} bindings to {@code key.replaymod.*} as convention, and the mod title to
+ * the key binding category name.
  */
 public class LangResourcePack extends AbstractFileResourcePack {
     private static final Gson GSON = new Gson();
@@ -44,6 +45,9 @@ public class LangResourcePack extends AbstractFileResourcePack {
 
     public static final String LEGACY_KEY_PREFIX = "replaymod.input.";
     private static final String FABRIC_KEY_FORMAT = "key." + ReplayMod.MOD_ID + ".%s";
+    private static final String TITLE_KEY = "replaymod.title";
+    /** Translation key of {@code KeyBindingRegistry}'s category ({@code replaymod:title}). */
+    private static final String KEY_CATEGORY_KEY = "key.category." + ReplayMod.MOD_ID + ".title";
 
     private static final String LANG_DIR = "assets/" + ReplayMod.MOD_ID + "/lang";
 
@@ -106,6 +110,9 @@ public class LangResourcePack extends AbstractFileResourcePack {
             if (key.startsWith(LEGACY_KEY_PREFIX)) {
                 properties.put(key, value);
                 key = String.format(FABRIC_KEY_FORMAT, key.substring(LEGACY_KEY_PREFIX.length()));
+            }
+            if (key.equals(TITLE_KEY)) {
+                properties.put(KEY_CATEGORY_KEY, value);
             }
             properties.put(key, value);
         }
