@@ -3,12 +3,12 @@ package com.replaymod.replay.production;
 import com.replaymod.core.ReplayMod;
 import com.replaymod.editor.gui.MarkerProcessor;
 import com.replaymod.recording.ReplayModRecording;
-import com.replaymod.recording.ServerInfoExt;
 import com.replaymod.recording.Setting;
-import com.replaymod.recording.mixin.ClientLoginNetworkHandlerAccessor;
+import com.replaymod.recording.control.RecordingControlPayload;
+import com.replaymod.recording.control.RecordingPacketFilter;
+import com.replaymod.recording.instant.InstantRecording;
 import com.replaymod.recording.mixin.NetworkManagerAccessor;
 import com.replaymod.recording.packet.PacketListener;
-import com.replaymod.recording.instant.InstantRecording;
 import com.replaymod.recording.packet.RecordingResult;
 import com.replaymod.replay.ReplayModReplay;
 import com.replaymod.replay.ReplaySessionHooks;
@@ -25,36 +25,43 @@ import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.network.ServerAddress;
 import net.minecraft.client.network.ServerInfo;
 import net.minecraft.client.toast.SystemToast;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.network.ClientConnection;
-import net.minecraft.network.packet.s2c.common.ServerTransferS2CPacket;
+import net.minecraft.network.packet.c2s.common.CustomPayloadC2SPacket;
 import net.minecraft.text.Text;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.network.payload.MinecraftRegisterPayload;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 
+/**
+ * Owns the live recording state and the transitions between a live server and the replay viewer.
+ * <p>
+ * Recordings always start mid-session ({@link InstantRecording}) — by the player, or by the server through
+ * {@link RecordingControlPayload} if the player enabled {@link Setting#AUTO_RECORD_MATCHES} — and end when stopped by
+ * either, before the client switches to another world (see {@link RecordingPacketFilter}) or when it disconnects.
+ */
 public final class ProductionReplaySessionController implements ReplaySessionHooks.Handler {
     private static final Logger LOGGER = LogManager.getLogger("ReplayMod/ProductionSession");
-    private static final long INTENT_TIMEOUT_MS = 30_000L;
     private static final long TRANSITION_TIMEOUT_MS = 15_000L;
     private static final SystemToast.Type RECORDING_SAVE_TOAST = new SystemToast.Type();
     private static final SystemToast.Type RECORDING_STATE_TOAST = new SystemToast.Type();
     private static final ProductionReplaySessionController INSTANCE = new ProductionReplaySessionController();
 
     private ReplayMod core;
-    private ReplaySessionState state = ReplaySessionState.LIVE_ENGINE_DISABLED;
-    private RecordingTransferIntent recordingIntent;
+    private ReplaySessionState state = ReplaySessionState.LIVE_IDLE;
     private ReturnTarget returnTarget;
     private ControlledTransitionToken transitionToken;
     private boolean initialized;
-    /** Whether the current recording was started mid-session (see {@link InstantRecording}) instead of at login. */
-    private boolean instantRecording;
-    /** Start a new instant recording once the server transfer which ended the previous one has completed. */
-    private boolean resumeInstantAfterTransfer;
+    /** A stop was requested while the recording was still starting; it is stopped as soon as it is live. */
+    private boolean stopWhenStarted;
+    private final RecordingPacketFilter packetFilter = new RecordingPacketFilter(this::onWorldSwitch);
 
     public static ProductionReplaySessionController getInstance() {
         return INSTANCE;
@@ -68,7 +75,8 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         this.core = core;
         ReplaySessionHooks.install(this);
         NeoForge.EVENT_BUS.addListener(this::onLoggingIn);
-        LOGGER.info("Production replay session controller initialized; vanilla recording settings are active");
+        NeoForge.EVENT_BUS.addListener(this::onLoggingOut);
+        LOGGER.info("Production replay session controller initialized");
     }
 
     public ReplaySessionState getState() {
@@ -83,7 +91,7 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
                 && ReplayModReplay.instance.getReplayHandler() == null;
     }
 
-    /** In a live world (server or singleplayer), where an instant recording can be started. */
+    /** In a live world (server or singleplayer), where a recording can be started. */
     public boolean isInWorld() {
         MinecraftClient mc = MinecraftClient.getInstance();
         return mc != null
@@ -92,173 +100,42 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
                 && ReplayModReplay.instance.getReplayHandler() == null;
     }
 
-    public boolean isInstantRecording() {
-        return instantRecording;
-    }
-
-    public boolean isEngineCheckboxChecked() {
-        if (state == ReplaySessionState.RECORDING_TRANSFER && recordingIntent != null) {
-            return recordingIntent.sourceEngineEnabled;
-        }
-        return isEngineState(state) && !instantRecording;
-    }
-
-    public boolean canToggleEngine() {
-        return isLiveServer() && isStableLiveState(state) && !instantRecording;
-    }
-
     public boolean canOpenReplayCenter() {
         return isLiveServer() && isStableLiveState(state);
     }
 
-    public RecordingDecision decideRecording(ClientConnection connection) {
-        if (state == ReplaySessionState.RECORDING_TRANSFER && recordingIntent != null) {
-            RecordingTransferIntent intent = claimRecordingIntent(connection);
-            if (intent == null) {
-                return RecordingDecision.defer();
-            }
-            LOGGER.info("Applying recording transfer intent {} targetState={} connection={}",
-                    intent.id, intent.targetState, connectionId(connection));
-            return RecordingDecision.forState(intent.targetState);
-        }
-
-        if (!core.getSettingsRegistry().get(Setting.RECORD_SERVER)) {
-            LOGGER.info("Recorder not installed for connection {} because recordServer is disabled",
-                    connectionId(connection));
-            return RecordingDecision.forState(RecordingTargetState.DISABLED);
-        }
-
-        Object packetListener = connection.getPacketListener();
-        ServerInfo serverInfo;
-        if (packetListener instanceof ClientLoginNetworkHandlerAccessor loginHandler) {
-            serverInfo = loginHandler.getServerInfo();
-            if (serverInfo == null) {
-                LOGGER.debug("Deferring configured recorder decision until login metadata is available connection={}",
-                        connectionId(connection));
-                return RecordingDecision.defer();
-            }
-        } else {
-            serverInfo = MinecraftClient.getInstance().getCurrentServerEntry();
-        }
-
-        boolean autoStart = core.getSettingsRegistry().get(Setting.AUTO_START_RECORDING);
-        if (serverInfo != null) {
-            Boolean serverOverride = ServerInfoExt.from(serverInfo).getAutoRecording();
-            if (serverOverride != null) {
-                autoStart = serverOverride;
-            }
-        }
-        RecordingTargetState target = autoStart
-                ? RecordingTargetState.RECORDING : RecordingTargetState.READY;
-        LOGGER.info("Configured recorder decision connection={} targetState={} autoStart={}",
-                connectionId(connection), target, autoStart);
-        return RecordingDecision.forState(target);
-    }
-
-    public void onRecordingDecisionApplied(RecordingDecision decision, PacketListener listener) {
-        boolean controlledTransfer = state == ReplaySessionState.RECORDING_TRANSFER;
-        if (!decision.installRecorder) {
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "recorder disabled for connection");
-            if (controlledTransfer) {
-                showStateToast("replaymod.production.engine_disabled",
-                        "replaymod.production.engine_disabled.detail");
-            }
-            completeManagedReturnIfNeeded();
+    public void startRecording() {
+        if (state != ReplaySessionState.LIVE_IDLE || !isInWorld()) {
             return;
         }
-        if (listener == null) {
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "recorder installation failed");
-            warn("replaymod.chat.recordingfailed");
-            return;
+        stopWhenStarted = false;
+        setState(ReplaySessionState.STARTING_RECORDING, "starting recording");
+        InstantRecording.StartResult result;
+        try {
+            result = InstantRecording.start(core,
+                    ReplayModRecording.instance.getConnectionEventHandler(), packetFilter, listener -> {
+                        if (state != ReplaySessionState.STARTING_RECORDING) {
+                            return;
+                        }
+                        if (listener == null) {
+                            setState(ReplaySessionState.LIVE_IDLE, "recording failed to start");
+                            return;
+                        }
+                        setState(ReplaySessionState.LIVE_RECORDING, "recording started");
+                        showStateToast("replaymod.production.recording_started",
+                                "replaymod.production.recording_started.detail");
+                        if (stopWhenStarted) {
+                            stopRecording("stop requested while starting");
+                        }
+                    });
+        } catch (RuntimeException e) {
+            setState(ReplaySessionState.LIVE_IDLE, "recording failed to start");
+            throw e;
         }
-        setState(switch (decision.targetState) {
-            case READY -> ReplaySessionState.LIVE_READY;
-            case RECORDING -> ReplaySessionState.LIVE_RECORDING;
-            case PAUSED -> ReplaySessionState.LIVE_PAUSED;
-            case DISABLED -> ReplaySessionState.LIVE_ENGINE_DISABLED;
-        }, "recorder installed with target state " + decision.targetState);
-        if (controlledTransfer && decision.targetState == RecordingTargetState.READY) {
-            showStateToast("replaymod.production.engine_enabled",
-                    "replaymod.production.engine_enabled.detail");
-        } else if (controlledTransfer && decision.targetState == RecordingTargetState.RECORDING) {
-            showStateToast("replaymod.production.recording_started",
-                    "replaymod.production.recording_started.detail");
+        LOGGER.info("Recording start requested: {}", result);
+        if (result != InstantRecording.StartResult.STARTED) {
+            setState(ReplaySessionState.LIVE_IDLE, "recording did not start: " + result);
         }
-        completeManagedReturnIfNeeded();
-    }
-
-    public void requestSetEngineEnabled(boolean enabled, Screen returnScreen) {
-        if (!canToggleEngine() || enabled == isEngineState(state)) {
-            return;
-        }
-        ReturnTarget target = captureCurrentTarget();
-        if (target == null) {
-            warn("replaymod.production.invalid_server");
-            return;
-        }
-
-        MinecraftClient mc = MinecraftClient.getInstance();
-        String prefix = enabled ? "replaymod.production.engine_enable" : "replaymod.production.engine_disable";
-        mc.setScreen(new ConfirmScreen(confirmed -> {
-            if (!confirmed) {
-                if (isLiveServer()) {
-                    mc.setScreen(returnScreen);
-                }
-                return;
-            }
-            if (!isLiveServer() || !isStableLiveState(state)) {
-                LOGGER.warn("Engine toggle confirmation became stale enabled={}", enabled);
-                return;
-            }
-            if (enabled) {
-                setServerRecordingSetting(true);
-                beginRecordingTransfer(target, RecordingTargetState.READY, false);
-            } else {
-                showEngineDisableSavingScreen();
-                finishAndDisableEngine(target, returnScreen);
-            }
-        }, Text.translatable(prefix + ".title"), Text.translatable(prefix + ".detail"),
-                Text.translatable(prefix + ".accept"), Text.translatable("gui.cancel")));
-    }
-
-    public void requestStartRecording(Screen returnScreen) {
-        if (state == ReplaySessionState.LIVE_READY && isLiveServer()) {
-            addMarker(MarkerProcessor.MARKER_NAME_END_CUT);
-            setState(ReplaySessionState.LIVE_RECORDING, "recording started from ready engine");
-            showStateToast("replaymod.production.recording_started",
-                    "replaymod.production.recording_started.detail");
-            return;
-        }
-        if (state != ReplaySessionState.LIVE_ENGINE_DISABLED || !isInWorld()) {
-            return;
-        }
-        startInstantRecording();
-    }
-
-    /**
-     * Start/finish shortcut: starts recording (instantly unless the engine is ready) or finishes the current one.
-     */
-    public void toggleRecording() {
-        if (state == ReplaySessionState.LIVE_RECORDING || state == ReplaySessionState.LIVE_PAUSED) {
-            requestFinishSegment();
-        } else {
-            requestStartRecording(null);
-        }
-    }
-
-    private void startInstantRecording() {
-        InstantRecording.StartResult result = InstantRecording.start(core,
-                ReplayModRecording.instance.getConnectionEventHandler(), listener -> {
-                    if (listener == null) {
-                        setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "instant recording failed to start");
-                        return;
-                    }
-                    instantRecording = true;
-                    setState(ReplaySessionState.LIVE_RECORDING, "instant recording started");
-                    showStateToast("replaymod.production.recording_started",
-                            "replaymod.production.recording_started.detail");
-                });
-        LOGGER.info("Instant recording start requested: {}", result);
         switch (result) {
             case CONFIGURATION_UNAVAILABLE -> warn("replaymod.production.instant_unavailable");
             case FAILED -> warn("replaymod.chat.recordingfailed");
@@ -267,25 +144,66 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         }
     }
 
-    private void finishInstantRecording() {
-        PacketListener listener = currentPacketListener();
-        instantRecording = false;
-        if (listener == null) {
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "instant recorder missing while finishing");
+    /**
+     * Saves the current recording. Returns right away: the recorder is detached immediately, so a new recording may
+     * start while this one is still being saved in the background.
+     */
+    public void stopRecording(String reason) {
+        if (state == ReplaySessionState.STARTING_RECORDING) {
+            LOGGER.info("Recording will stop once started: {}", reason);
+            stopWhenStarted = true;
             return;
         }
-        setState(ReplaySessionState.FINALIZING_RECORDING, "finishing instant recording");
+        if (state != ReplaySessionState.LIVE_RECORDING && state != ReplaySessionState.LIVE_PAUSED) {
+            return;
+        }
+        stopWhenStarted = false;
+        setState(ReplaySessionState.LIVE_IDLE, "recording stopped: " + reason);
+        PacketListener listener = currentPacketListener();
+        if (listener == null) {
+            return;
+        }
         listener.finishRecording(false).whenComplete((result, throwable) -> core.runLater(() -> {
-            if (state == ReplaySessionState.FINALIZING_RECORDING) {
-                setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "instant recording finished");
-            }
             if (throwable != null) {
-                LOGGER.error("Failed to save instant recording", unwrap(throwable));
+                LOGGER.error("Failed to save recording", unwrap(throwable));
                 showRecordingSaveFailureToast();
             } else {
                 showRecordingSavedToast(result);
             }
         }));
+        ReplayModRecording.instance.getConnectionEventHandler().reset();
+    }
+
+    /**
+     * Start/stop shortcut.
+     */
+    public void toggleRecording() {
+        if (state == ReplaySessionState.LIVE_RECORDING || state == ReplaySessionState.LIVE_PAUSED) {
+            stopRecording("toggled by player");
+        } else {
+            startRecording();
+        }
+    }
+
+    /** Handles {@link RecordingControlPayload} from the server; called on the client thread. */
+    public void onServerRecordingControl(RecordingControlPayload payload) {
+        switch (payload.action()) {
+            case RecordingControlPayload.ACTION_START -> {
+                if (!core.getSettingsRegistry().get(Setting.AUTO_RECORD_MATCHES)) {
+                    LOGGER.info("Ignoring server request to start recording because autoRecordMatches is disabled");
+                    return;
+                }
+                startRecording();
+            }
+            case RecordingControlPayload.ACTION_STOP -> stopRecording("stopped by server");
+            default -> LOGGER.warn("Ignoring unknown recording control action {}", payload.action());
+        }
+    }
+
+    private void onWorldSwitch(PacketListener listener) {
+        if (listener == currentPacketListener()) {
+            stopRecording("world switch");
+        }
     }
 
     public void requestRecordingActions(Screen returnScreen) {
@@ -313,187 +231,6 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         setState(ReplaySessionState.LIVE_RECORDING, "recording resumed");
         showStateToast("replaymod.production.recording_resumed",
                 "replaymod.production.recording_resumed.detail");
-    }
-
-    public void requestFinishSegment() {
-        if ((state != ReplaySessionState.LIVE_RECORDING && state != ReplaySessionState.LIVE_PAUSED)
-                || !hasRecorder()) {
-            return;
-        }
-        if (instantRecording) {
-            // Nothing is kept running after an instant recording, so finishing it ends the recording
-            finishInstantRecording();
-            return;
-        }
-        finishCurrentSegment(false);
-        showStateToast("replaymod.production.segment_completed",
-                "replaymod.production.segment_completed.detail");
-    }
-
-    private void finishCurrentSegment(boolean quiet) {
-        PacketListener listener = currentPacketListener();
-        if (listener == null) {
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "recorder missing while finishing segment");
-            return;
-        }
-        int timestamp = (int) listener.getCurrentDuration();
-        if (state == ReplaySessionState.LIVE_RECORDING) {
-            listener.addMarker(MarkerProcessor.MARKER_NAME_START_CUT, timestamp);
-        }
-        listener.addMarker(MarkerProcessor.MARKER_NAME_SPLIT, timestamp + 1);
-        LOGGER.info("Completed recording segment at {}ms previousState={}", timestamp, state);
-        setState(ReplaySessionState.LIVE_READY, "recording segment completed");
-        if (!quiet) {
-            LOGGER.info("Recorder remains installed and ready after segment completion");
-        }
-    }
-
-    private void finishAndDisableEngine(ReturnTarget target, Screen returnScreen) {
-        if (state == ReplaySessionState.LIVE_RECORDING || state == ReplaySessionState.LIVE_PAUSED) {
-            finishCurrentSegment(true);
-        }
-        PacketListener listener = currentPacketListener();
-        if (listener == null) {
-            setServerRecordingSetting(false);
-            beginRecordingTransfer(target, RecordingTargetState.DISABLED, false);
-            return;
-        }
-        setState(ReplaySessionState.FINALIZING_RECORDING, "disabling recording engine");
-        listener.finishRecording(false).whenComplete((result, throwable) -> core.runLater(() -> {
-            if (throwable != null) {
-                LOGGER.error("Failed to finalize recorder while disabling engine", unwrap(throwable));
-                setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "engine finalization failed while disabling");
-                showRecordingSaveFailureToast();
-                if (isLiveServer()) {
-                    MinecraftClient.getInstance().setScreen(returnScreen);
-                }
-                return;
-            }
-            showRecordingSavedToast(result);
-            setServerRecordingSetting(false);
-            beginRecordingTransfer(target, RecordingTargetState.DISABLED, false);
-        }));
-    }
-
-    private void showEngineDisableSavingScreen() {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        ConfirmScreen savingScreen = new ConfirmScreen(ignored -> {
-        }, Text.translatable("replaymod.production.engine_disable.title"),
-                Text.translatable("replaymod.production.engine_disable.saving"),
-                Text.translatable("replaymod.production.saving_recording"),
-                Text.translatable("gui.cancel"));
-        mc.setScreen(savingScreen);
-        savingScreen.children().forEach(child -> {
-            if (child instanceof ButtonWidget button) {
-                button.active = false;
-            }
-        });
-    }
-
-    private void beginRecordingTransfer(ReturnTarget target, RecordingTargetState targetState,
-                                        boolean nativeContinuation) {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        ClientConnection source = mc.getNetworkHandler() == null
-                ? null : mc.getNetworkHandler().getConnection();
-        boolean sourceEngineEnabled = isEngineState(state)
-                || state == ReplaySessionState.FINALIZING_RECORDING;
-        recordingIntent = new RecordingTransferIntent(target, source,
-                System.currentTimeMillis() + INTENT_TIMEOUT_MS, targetState,
-                nativeContinuation, sourceEngineEnabled);
-        LOGGER.info("Created recording transfer intent {} target={} targetState={} sourceConnection={} continuation={}",
-                recordingIntent.id, target.address, targetState,
-                source == null ? "none" : connectionId(source), nativeContinuation);
-        setState(ReplaySessionState.RECORDING_TRANSFER, "recording engine transfer requested");
-        try {
-            mc.getNetworkHandler().onServerTransfer(new ServerTransferS2CPacket(
-                    target.address.getAddress(), target.address.getPort()));
-        } catch (Throwable throwable) {
-            LOGGER.error("Failed to invoke vanilla self-transfer", throwable);
-            RecordingTransferIntent failed = recordingIntent;
-            recordingIntent = null;
-            setState(sourceEngineEnabled ? ReplaySessionState.LIVE_READY
-                    : ReplaySessionState.LIVE_ENGINE_DISABLED, "self-transfer failed");
-            showRecordingRetry(failed);
-        }
-    }
-
-    private RecordingTransferIntent claimRecordingIntent(ClientConnection connection) {
-        RecordingTransferIntent intent = recordingIntent;
-        if (state != ReplaySessionState.RECORDING_TRANSFER || intent == null) {
-            return null;
-        }
-        if (System.currentTimeMillis() > intent.deadline || intent.sourceConnection == connection) {
-            LOGGER.warn("Rejecting recording transfer intent {} for connection {} because it expired or matched source",
-                    intent.id, connectionId(connection));
-            recordingIntent = null;
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "recording transfer intent rejected");
-            return null;
-        }
-        Object packetListener = connection.getPacketListener();
-        ServerInfo current = packetListener instanceof ClientLoginNetworkHandlerAccessor loginHandler
-                ? loginHandler.getServerInfo() : null;
-        if (current == null) {
-            return null;
-        }
-        if (!sameAddress(intent.target.address, ServerAddress.parse(current.address))) {
-            if (!intent.nativeTransferContinuation || !intent.targetConnectStarted) {
-                LOGGER.warn("Recording transfer intent {} did not match login target {}",
-                        intent.id, current.address);
-                return null;
-            }
-            LOGGER.info("Recording transfer intent {} accepted native target {}; login metadata retained source {}",
-                    intent.id, intent.target.address, current.address);
-        }
-        recordingIntent = null;
-        LOGGER.info("Consumed recording transfer intent {} connection={} targetState={}",
-                intent.id, connectionId(connection), intent.targetState);
-        return intent;
-    }
-
-    public void prepareRecordingContinuation(String host, int port) {
-        if (instantRecording) {
-            // The new server's login is not part of this recording; save it and start a new one once joined
-            boolean wasRecording = state == ReplaySessionState.LIVE_RECORDING;
-            PacketListener listener = currentPacketListener();
-            instantRecording = false;
-            resumeInstantAfterTransfer = wasRecording;
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "instant recording finished for server transfer");
-            if (listener != null) {
-                listener.finishRecording(false).whenComplete((result, throwable) -> core.runLater(() -> {
-                    if (throwable != null) {
-                        LOGGER.error("Failed to save instant recording before transfer", unwrap(throwable));
-                        showRecordingSaveFailureToast();
-                    } else {
-                        showRecordingSavedToast(result);
-                    }
-                }));
-            }
-            return;
-        }
-        if (!isEngineState(state)) {
-            return;
-        }
-        MinecraftClient mc = MinecraftClient.getInstance();
-        ServerInfo sourceInfo = mc.getCurrentServerEntry();
-        if (sourceInfo == null || mc.getNetworkHandler() == null) {
-            LOGGER.warn("Cannot continue recorder across native Transfer because source server is unavailable");
-            return;
-        }
-        RecordingTargetState targetState = targetStateFor(state);
-        ServerAddress address = new ServerAddress(host, port);
-        ServerInfo targetInfo = new ServerInfo(sourceInfo.name, address.toString(), sourceInfo.getServerType());
-        targetInfo.copyFrom(sourceInfo);
-        targetInfo.address = address.toString();
-        ClientConnection source = mc.getNetworkHandler().getConnection();
-        recordingIntent = new RecordingTransferIntent(new ReturnTarget(address, targetInfo), source,
-                System.currentTimeMillis() + INTENT_TIMEOUT_MS, targetState, true, true);
-        LOGGER.info("Created native Transfer continuation intent {} target={} targetState={} sourceConnection={}",
-                recordingIntent.id, address, targetState, connectionId(source));
-        setState(ReplaySessionState.RECORDING_TRANSFER, "continuing recorder across native transfer");
-        PacketListener listener = currentPacketListener();
-        if (listener != null) {
-            listener.finishRecording(false);
-        }
     }
 
     private void showRecordingSavedToast(RecordingResult result) {
@@ -542,33 +279,23 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
             return true;
         }
 
-        if (isEngineState(state)) {
-            if ((state == ReplaySessionState.LIVE_RECORDING || state == ReplaySessionState.LIVE_PAUSED)
-                    && !instantRecording) {
-                finishCurrentSegment(true);
-            }
-            instantRecording = false;
-            PacketListener listener = currentPacketListener();
-            if (listener == null) {
-                setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "missing recorder before replay launch");
-                beginReplayTransition(launch);
-                return true;
-            }
-            setState(ReplaySessionState.FINALIZING_RECORDING, "finalizing recorder before replay launch");
-            listener.finishRecording(false).whenComplete((result, throwable) -> core.runLater(() -> {
-                if (throwable != null) {
-                    LOGGER.error("Cannot enter replay because recording finalization failed", unwrap(throwable));
-                    returnTarget = null;
-                    setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "pre-replay finalization failed");
-                    showRecordingSaveFailureToast();
-                    return;
-                }
-                showRecordingSavedToast(result);
-                beginReplayTransition(launch);
-            }));
-        } else {
+        PacketListener listener = currentPacketListener();
+        if (state == ReplaySessionState.LIVE_IDLE || listener == null) {
             beginReplayTransition(launch);
+            return true;
         }
+        setState(ReplaySessionState.FINALIZING_RECORDING, "finalizing recording before replay launch");
+        listener.finishRecording(false).whenComplete((result, throwable) -> core.runLater(() -> {
+            if (throwable != null) {
+                LOGGER.error("Cannot enter replay because recording finalization failed", unwrap(throwable));
+                returnTarget = null;
+                setState(ReplaySessionState.LIVE_IDLE, "pre-replay finalization failed");
+                showRecordingSaveFailureToast();
+                return;
+            }
+            showRecordingSavedToast(result);
+            beginReplayTransition(launch);
+        }));
         return true;
     }
 
@@ -578,13 +305,18 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         ControlledTransitionToken token = beginControlledTransition(TransitionDirection.TO_REPLAY);
         mc.setScreen(transitionScreen());
         try {
+            // disconnectWithProgressScreen only unloads the world and leaves the socket open; close it like vanilla's
+            // quit does, or the server keeps the player online and rejects the rejoin until the old session times out
+            if (mc.world != null) {
+                mc.world.disconnect(ClientWorld.QUITTING_MULTIPLAYER_TEXT);
+            }
             mc.disconnectWithProgressScreen();
             launch.run();
             if (ReplayModReplay.instance.getReplayHandler() != null) {
                 setState(ReplaySessionState.REPLAY, "replay world opened");
             } else if (isLiveServer()) {
                 returnTarget = null;
-                setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "replay launch cancelled before disconnect");
+                setState(ReplaySessionState.LIVE_IDLE, "replay launch cancelled before disconnect");
             } else {
                 beginReturnToServer("replay launch ended without a replay world");
             }
@@ -592,7 +324,7 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
             LOGGER.error("Failed to open replay", e);
             if (isLiveServer()) {
                 returnTarget = null;
-                setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "replay launch failed before disconnect");
+                setState(ReplaySessionState.LIVE_IDLE, "replay launch failed before disconnect");
                 warn("replaymod.production.replay_failed");
             } else {
                 beginReturnToServer("replay launch failed");
@@ -602,9 +334,13 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         }
     }
 
-    public void requestExitReplay() {
+    @Override
+    public boolean requestExitReplay() {
+        if (!isManagedReplaySession()) {
+            return false;
+        }
         if (state != ReplaySessionState.REPLAY || ReplayModReplay.instance.getReplayHandler() == null) {
-            return;
+            return true; // already on the way back
         }
         MinecraftClient mc = MinecraftClient.getInstance();
         setState(ReplaySessionState.RETURNING, "explicit replay exit");
@@ -622,6 +358,7 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         } finally {
             clearControlledTransition(token);
         }
+        return true;
     }
 
     @Override
@@ -675,7 +412,7 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
     private void connectToReturnTarget() {
         ReturnTarget target = returnTarget;
         if (target == null) {
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "return target missing");
+            setState(ReplaySessionState.LIVE_IDLE, "return target missing");
             return;
         }
         MinecraftClient mc = MinecraftClient.getInstance();
@@ -685,13 +422,6 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
     }
 
     public void tick() {
-        if (recordingIntent != null && System.currentTimeMillis() > recordingIntent.deadline) {
-            RecordingTransferIntent expired = recordingIntent;
-            recordingIntent = null;
-            LOGGER.warn("Recording transfer intent {} timed out targetState={}", expired.id, expired.targetState);
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "recording transfer intent timed out");
-            MinecraftClient.getInstance().setScreen(recordingRetryScreen(expired));
-        }
         if (transitionToken != null && System.currentTimeMillis() > transitionToken.deadline) {
             LOGGER.warn("Controlled replay transition {} expired", transitionToken.id);
             transitionToken = null;
@@ -718,36 +448,6 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
                 || requested instanceof MultiplayerScreen || requested instanceof DisconnectedScreen)) {
             return transitionScreen();
         }
-        boolean leavingMultiplayerFlow = requested instanceof TitleScreen || requested instanceof MultiplayerScreen;
-        if (state == ReplaySessionState.RECORDING_TRANSFER && recordingIntent != null && leavingMultiplayerFlow) {
-            LOGGER.info("Cleared recording transfer intent {} after leaving multiplayer flow for {}",
-                    recordingIntent.id, requested.getClass().getSimpleName());
-            recordingIntent = null;
-            finishRecorderOnExit();
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "left multiplayer connection flow");
-        } else if (isEngineState(state) && leavingMultiplayerFlow) {
-            finishRecorderOnExit();
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "left multiplayer flow with recorder installed");
-        }
-        if (leavingMultiplayerFlow) {
-            instantRecording = false;
-            resumeInstantAfterTransfer = false;
-        }
-        if (state == ReplaySessionState.RECORDING_TRANSFER && recordingIntent != null
-                && requested instanceof net.minecraft.client.gui.screen.multiplayer.ConnectScreen) {
-            recordingIntent.targetConnectStarted = true;
-            LOGGER.info("Recording transfer intent {} is connecting to target", recordingIntent.id);
-        }
-        if (state == ReplaySessionState.RECORDING_TRANSFER && requested instanceof DisconnectedScreen
-                && recordingIntent != null) {
-            if (!recordingIntent.targetConnectStarted) {
-                return requested;
-            }
-            RecordingTransferIntent failed = recordingIntent;
-            recordingIntent = null;
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "recording transfer target connection failed");
-            return recordingRetryScreen(failed);
-        }
         if (state == ReplaySessionState.RETURNING && requested instanceof DisconnectedScreen && returnTarget != null) {
             return reconnectScreen(returnTarget);
         }
@@ -755,18 +455,37 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
     }
 
     private void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
-        if (state == ReplaySessionState.RETURNING) {
-            completeManagedReturnIfNeeded();
-            setState(ReplaySessionState.LIVE_ENGINE_DISABLED, "server rejoin completed without recorder");
+        if (ReplayModReplay.instance.getReplayHandler() != null) {
+            return; // the replay viewer's own connection
         }
-        if (resumeInstantAfterTransfer) {
-            resumeInstantAfterTransfer = false;
-            core.runLater(() -> {
-                if (state == ReplaySessionState.LIVE_ENGINE_DISABLED) {
-                    startInstantRecording();
-                }
-            });
+        announceRecordingControlChannel(event.getConnection());
+        completeManagedReturnIfNeeded();
+        // Normally already stopped by RecordingPacketFilter before the join packet was applied
+        stopRecording("joined world");
+        if (state == ReplaySessionState.STARTING_RECORDING) {
+            // The recorder belongs to the previous world; InstantRecording aborts once it notices it was replaced
+            PacketListener listener = currentPacketListener();
+            if (listener != null) {
+                listener.finishRecording(false);
+            }
+            ReplayModRecording.instance.getConnectionEventHandler().reset();
         }
+        if (state != ReplaySessionState.LIVE_IDLE) {
+            setState(ReplaySessionState.LIVE_IDLE, "joined world");
+        }
+    }
+
+    /**
+     * NeoForge only announces configuration-phase channels to non-NeoForge servers, but Bukkit-based servers only
+     * deliver plugin messages on channels the client registered, so register the play-phase control channel here.
+     */
+    private static void announceRecordingControlChannel(ClientConnection connection) {
+        connection.send(new CustomPayloadC2SPacket(
+                new MinecraftRegisterPayload(Set.of(RecordingControlPayload.ID.id()))));
+    }
+
+    private void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        stopRecording("disconnected");
     }
 
     private void completeManagedReturnIfNeeded() {
@@ -774,13 +493,6 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
             transitionToken = null;
             returnTarget = null;
             LOGGER.info("Managed replay return completed with state {}", state);
-        }
-    }
-
-    private void finishRecorderOnExit() {
-        PacketListener listener = currentPacketListener();
-        if (listener != null) {
-            listener.finishRecording(false);
         }
     }
 
@@ -800,12 +512,6 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         }
     }
 
-    private void setServerRecordingSetting(boolean enabled) {
-        core.getSettingsRegistry().set(Setting.RECORD_SERVER, enabled);
-        core.getSettingsRegistry().save();
-        LOGGER.info("Persisted recordServer={}", enabled);
-    }
-
     private ReturnTarget captureCurrentTarget() {
         MinecraftClient mc = MinecraftClient.getInstance();
         ServerInfo info = mc.getCurrentServerEntry();
@@ -815,40 +521,6 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         ServerInfo copy = new ServerInfo(info.name, info.address, info.getServerType());
         copy.copyFrom(info);
         return new ReturnTarget(ServerAddress.parse(info.address), copy);
-    }
-
-    private void showRecordingRetry(RecordingTransferIntent failed) {
-        MinecraftClient.getInstance().setScreen(recordingRetryScreen(failed));
-    }
-
-    private Screen recordingRetryScreen(RecordingTransferIntent failed) {
-        return new ConfirmScreen(retry -> {
-            MinecraftClient mc = MinecraftClient.getInstance();
-            if (retry) {
-                recordingIntent = failed.retry();
-                LOGGER.info("Created retry recording transfer intent {} target={} targetState={}",
-                        recordingIntent.id, failed.target.address, failed.targetState);
-                setState(ReplaySessionState.RECORDING_TRANSFER, "retrying recording engine connection");
-                net.minecraft.client.gui.screen.multiplayer.ConnectScreen.connect(
-                        reconnectScreen(failed.target), mc, failed.target.address, failed.target.serverInfo,
-                        false, null);
-            } else {
-                recordingIntent = null;
-                setServerRecordingSetting(false);
-                setState(ReplaySessionState.RECORDING_TRANSFER, "reconnecting with recorder disabled");
-                RecordingTransferIntent disabled = new RecordingTransferIntent(failed.target, null,
-                        System.currentTimeMillis() + INTENT_TIMEOUT_MS, RecordingTargetState.DISABLED,
-                        false, false);
-                disabled.targetConnectStarted = true;
-                recordingIntent = disabled;
-                net.minecraft.client.gui.screen.multiplayer.ConnectScreen.connect(
-                        reconnectScreen(failed.target), mc, failed.target.address, failed.target.serverInfo,
-                        false, null);
-            }
-        }, Text.translatable("replaymod.production.transfer_failed"),
-                Text.translatable("replaymod.production.transfer_failed.detail"),
-                Text.translatable("replaymod.production.retry_recording"),
-                Text.translatable("replaymod.production.reconnect_without_recording"));
     }
 
     private Screen reconnectScreen(ReturnTarget target) {
@@ -911,27 +583,10 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
                 : state == ReplaySessionState.RETURNING;
     }
 
-    private static boolean isEngineState(ReplaySessionState value) {
-        return value == ReplaySessionState.LIVE_READY
+    private static boolean isStableLiveState(ReplaySessionState value) {
+        return value == ReplaySessionState.LIVE_IDLE
                 || value == ReplaySessionState.LIVE_RECORDING
                 || value == ReplaySessionState.LIVE_PAUSED;
-    }
-
-    private static boolean isStableLiveState(ReplaySessionState value) {
-        return value == ReplaySessionState.LIVE_ENGINE_DISABLED || isEngineState(value);
-    }
-
-    private static RecordingTargetState targetStateFor(ReplaySessionState value) {
-        return switch (value) {
-            case LIVE_READY -> RecordingTargetState.READY;
-            case LIVE_RECORDING -> RecordingTargetState.RECORDING;
-            case LIVE_PAUSED -> RecordingTargetState.PAUSED;
-            default -> RecordingTargetState.DISABLED;
-        };
-    }
-
-    private static boolean sameAddress(ServerAddress first, ServerAddress second) {
-        return first.getAddress().equalsIgnoreCase(second.getAddress()) && first.getPort() == second.getPort();
     }
 
     private static String connectionId(ClientConnection connection) {
@@ -942,75 +597,6 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
     private static Throwable unwrap(Throwable throwable) {
         return throwable instanceof CompletionException && throwable.getCause() != null
                 ? throwable.getCause() : throwable;
-    }
-
-    public enum RecordingTargetState {
-        DISABLED,
-        READY,
-        RECORDING,
-        PAUSED
-    }
-
-    public static final class RecordingDecision {
-        private final RecordingTargetState targetState;
-        private final boolean installRecorder;
-        private final boolean autoStart;
-        private final boolean defer;
-
-        private RecordingDecision(RecordingTargetState targetState, boolean defer) {
-            this.targetState = targetState;
-            this.installRecorder = targetState != RecordingTargetState.DISABLED;
-            this.autoStart = targetState == RecordingTargetState.RECORDING;
-            this.defer = defer;
-        }
-
-        public static RecordingDecision forState(RecordingTargetState targetState) {
-            return new RecordingDecision(targetState, false);
-        }
-
-        public static RecordingDecision defer() {
-            return new RecordingDecision(RecordingTargetState.DISABLED, true);
-        }
-
-        public boolean shouldInstallRecorder() {
-            return installRecorder;
-        }
-
-        public boolean shouldAutoStart() {
-            return autoStart;
-        }
-
-        public boolean shouldDefer() {
-            return defer;
-        }
-    }
-
-    private static final class RecordingTransferIntent {
-        private final UUID id = UUID.randomUUID();
-        private final ReturnTarget target;
-        private final ClientConnection sourceConnection;
-        private final long deadline;
-        private final RecordingTargetState targetState;
-        private final boolean nativeTransferContinuation;
-        private final boolean sourceEngineEnabled;
-        private boolean targetConnectStarted;
-
-        private RecordingTransferIntent(ReturnTarget target, ClientConnection sourceConnection, long deadline,
-                                        RecordingTargetState targetState, boolean nativeTransferContinuation,
-                                        boolean sourceEngineEnabled) {
-            this.target = target;
-            this.sourceConnection = sourceConnection;
-            this.deadline = deadline;
-            this.targetState = targetState;
-            this.nativeTransferContinuation = nativeTransferContinuation;
-            this.sourceEngineEnabled = sourceEngineEnabled;
-            this.targetConnectStarted = sourceConnection == null;
-        }
-
-        private RecordingTransferIntent retry() {
-            return new RecordingTransferIntent(target, null, System.currentTimeMillis() + INTENT_TIMEOUT_MS,
-                    targetState, nativeTransferContinuation, false);
-        }
     }
 
     private static final class ReturnTarget {
@@ -1066,11 +652,9 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
                         }
                     }).dimensions(centerX - 102, height / 2 - 10, 100, 20).build());
             addDrawableChild(ButtonWidget.builder(
-                    Text.translatable(instantRecording
-                            ? "replaymod.production.finish_recording"
-                            : "replaymod.production.finish_segment"), button -> {
+                    Text.translatable("replaymod.production.finish_recording"), button -> {
                         MinecraftClient.getInstance().setScreen(parent);
-                        requestFinishSegment();
+                        stopRecording("finished by player");
                     }).dimensions(centerX + 2, height / 2 - 10, 100, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.translatable("gui.cancel"), button -> close())
                     .dimensions(centerX - 100, height / 2 + 18, 200, 20).build());
