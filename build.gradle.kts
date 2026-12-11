@@ -205,8 +205,11 @@ dependencies {
     }
 
     if (platform.isNeoForge) {
-        // NeoForge bundles MixinExtras; declare common artifact for compile-time annotations
-        compileOnly(annotationProcessor("io.github.llamalad7:mixinextras-common:0.3.6")!!)
+        // NeoForge bundles MixinExtras; declare common artifact for compile-time annotations.
+        // Its annotation processor only writes refmap entries for the annotations it knows, and @WrapMethod (used
+        // on 1.21.11) is newer than 0.3.6.
+        val mixinExtrasVersion = if (mcVersion >= 12111) "0.5.0" else "0.3.6"
+        compileOnly(annotationProcessor("io.github.llamalad7:mixinextras-common:$mixinExtrasVersion")!!)
     }
 
     implementation(shadow("com.googlecode.mp4parser:isoparser:1.1.7")!!)

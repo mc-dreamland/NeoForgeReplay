@@ -54,8 +54,8 @@ public class GuiReplayOverlay extends AbstractGuiOverlay<GuiReplayOverlay> {
     public final GuiSlider speedSlider = new GuiSlider().setSize(100, 20).setSteps(37); // 0.0 is not included
     public final GuiMarkerTimeline timeline;
     /** Leaves the replay without needing the pause screen (which other mods may replace). */
-    public final GuiButton exitButton = new GuiButton(this).setSize(20, 20).setLabel("X")
-            .setTooltip(new GuiTooltip().setI18nText("replaymod.gui.exit"));
+    public final GuiButton exitButton = new GuiButton(this)
+            .setLabel("X " + I18n.translate("replaymod.gui.exit"));
 
     /**
      * This is not used by the replay module itself but may be used by other modules/extras to show
@@ -80,9 +80,11 @@ public class GuiReplayOverlay extends AbstractGuiOverlay<GuiReplayOverlay> {
         setLayout(new CustomLayout<GuiReplayOverlay>() {
             @Override
             protected void layout(GuiReplayOverlay container, int width, int height) {
+                int exitWidth = exitButton.getMinSize().getWidth() + 10;
                 pos(topPanel, 10, 10);
-                size(topPanel, width - 20 - 25, 20);
-                pos(exitButton, width - 10 - 20, 10);
+                size(topPanel, width - 20 - exitWidth - 5, 20);
+                pos(exitButton, width - 10 - exitWidth, 10);
+                size(exitButton, exitWidth, 20);
 
                 pos(statusIndicatorPanel, width / 2, height - 21);
                 width(statusIndicatorPanel, width / 2 - 5);

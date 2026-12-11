@@ -10,6 +10,7 @@ import com.replaymod.recording.instant.InstantRecording;
 import com.replaymod.recording.mixin.NetworkManagerAccessor;
 import com.replaymod.recording.packet.PacketListener;
 import com.replaymod.recording.packet.RecordingResult;
+import com.replaymod.replay.ReplayHandler;
 import com.replaymod.replay.ReplayModReplay;
 import com.replaymod.replay.ReplaySessionHooks;
 import io.netty.channel.Channel;
@@ -46,6 +47,8 @@ import java.util.concurrent.CompletionException;
  * Recordings always start mid-session ({@link InstantRecording}) — by the player, or by the server through
  * {@link RecordingControlPayload} if the player enabled {@link Setting#AUTO_RECORD_MATCHES} — and end when stopped by
  * either, before the client switches to another world (see {@link RecordingPacketFilter}) or when it disconnects.
+ * A recording the server started or stopped is saved under the file name the server sent with that message, if any;
+ * every other recording is named after the time it started.
  */
 public final class ProductionReplaySessionController implements ReplaySessionHooks.Handler {
     private static final Logger LOGGER = LogManager.getLogger("ReplayMod/ProductionSession");
@@ -53,6 +56,8 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
     private static final SystemToast.Type RECORDING_SAVE_TOAST = new SystemToast.Type();
     private static final SystemToast.Type RECORDING_STATE_TOAST = new SystemToast.Type();
     private static final ProductionReplaySessionController INSTANCE = new ProductionReplaySessionController();
+    /** Sent to the server by HeyPixel's pause menu once its hold-to-confirm "return to lobby" button completes. */
+    private static final String LOBBY_COMMAND = "hub";
 
     private ReplayMod core;
     private ReplaySessionState state = ReplaySessionState.LIVE_IDLE;
@@ -105,6 +110,11 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
     }
 
     public void startRecording() {
+        startRecording(null);
+    }
+
+    /** @param serverReplayName file name requested by the server starting this recording, or {@code null} */
+    private void startRecording(String serverReplayName) {
         if (state != ReplaySessionState.LIVE_IDLE || !isInWorld()) {
             return;
         }
@@ -135,6 +145,8 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         LOGGER.info("Recording start requested: {}", result);
         if (result != InstantRecording.StartResult.STARTED) {
             setState(ReplaySessionState.LIVE_IDLE, "recording did not start: " + result);
+        } else {
+            nameReplay(currentPacketListener(), serverReplayName);
         }
         switch (result) {
             case CONFIGURATION_UNAVAILABLE -> warn("replaymod.production.instant_unavailable");
@@ -149,9 +161,19 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
      * start while this one is still being saved in the background.
      */
     public void stopRecording(String reason) {
+        stopRecording(reason, null);
+    }
+
+    /**
+     * @param serverReplayName file name requested by the server stopping this recording, or {@code null}; takes
+     *                         precedence over the one it was started with
+     */
+    private void stopRecording(String reason, String serverReplayName) {
+        PacketListener listener = currentPacketListener();
         if (state == ReplaySessionState.STARTING_RECORDING) {
             LOGGER.info("Recording will stop once started: {}", reason);
             stopWhenStarted = true;
+            nameReplay(listener, serverReplayName);
             return;
         }
         if (state != ReplaySessionState.LIVE_RECORDING && state != ReplaySessionState.LIVE_PAUSED) {
@@ -159,10 +181,10 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         }
         stopWhenStarted = false;
         setState(ReplaySessionState.LIVE_IDLE, "recording stopped: " + reason);
-        PacketListener listener = currentPacketListener();
         if (listener == null) {
             return;
         }
+        nameReplay(listener, serverReplayName);
         listener.finishRecording(false).whenComplete((result, throwable) -> core.runLater(() -> {
             if (throwable != null) {
                 LOGGER.error("Failed to save recording", unwrap(throwable));
@@ -172,6 +194,13 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
             }
         }));
         ReplayModRecording.instance.getConnectionEventHandler().reset();
+    }
+
+    private static void nameReplay(PacketListener listener, String serverReplayName) {
+        if (listener != null && serverReplayName != null) {
+            LOGGER.info("Recording will be saved as \"{}\" as requested by the server", serverReplayName);
+            listener.setReplayName(serverReplayName);
+        }
     }
 
     /**
@@ -193,9 +222,9 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
                     LOGGER.info("Ignoring server request to start recording because autoRecordMatches is disabled");
                     return;
                 }
-                startRecording();
+                startRecording(payload.replayName());
             }
-            case RecordingControlPayload.ACTION_STOP -> stopRecording("stopped by server");
+            case RecordingControlPayload.ACTION_STOP -> stopRecording("stopped by server", payload.replayName());
             default -> LOGGER.warn("Ignoring unknown recording control action {}", payload.action());
         }
     }
@@ -358,6 +387,43 @@ public final class ProductionReplaySessionController implements ReplaySessionHoo
         } finally {
             clearControlledTransition(token);
         }
+        return true;
+    }
+
+    /**
+     * HeyPixel replaces the pause menu with screens of its own, which have no button to exit a replay. Their
+     * "return to lobby" button sends {@value #LOBBY_COMMAND} to the server; a replay has no server to act on it, so
+     * there it exits the replay instead, like the close button of the replay overlay.
+     *
+     * @return whether the command was consumed and must not be sent
+     */
+    public boolean exitReplayOnLobbyCommand(String command) {
+        return LOBBY_COMMAND.equals(command) && exitReplayLater("lobby command");
+    }
+
+    /**
+     * The "disconnect" button of those pause menus quits the world like vanilla's, which would tear the replay down
+     * without returning to the server; inside a replay it exits the replay as well.
+     *
+     * @return whether the quit was consumed and must not proceed
+     */
+    public boolean exitReplayOnQuit() {
+        return exitReplayLater("disconnect button");
+    }
+
+    private boolean exitReplayLater(String reason) {
+        ReplayHandler replayHandler = ReplayModReplay.instance.getReplayHandler();
+        if (replayHandler == null) {
+            return false;
+        }
+        LOGGER.info("Exiting replay on {}", reason);
+        // Deferred because the pause menu may close itself right after, which would replace the screens of the
+        // transition back to the server
+        core.runLater(() -> {
+            if (ReplayModReplay.instance.getReplayHandler() == replayHandler) {
+                ReplaySessionHooks.exitReplay(replayHandler);
+            }
+        });
         return true;
     }
 

@@ -149,6 +149,8 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
     private volatile boolean stoppedByFilter;
     /** Whether a recording ended by the connection closing shows the saving/rename GUI. */
     private boolean savingGuiOnDisconnect = true;
+    /** Name the finished replay is published under instead of the name of the recording file, see the setter. */
+    private volatile String publishName;
 
     public PacketListener(ReplayMod core, Channel channel, Path outputPath, ReplayFile replayFile, ReplayMetaData metaData) throws IOException {
         this.core = core;
@@ -430,6 +432,8 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
         Path recordingFolder = core.folders.getRecordingFolder().toAbsolutePath().normalize();
         Path replayFolder = core.folders.getReplayFolder().toAbsolutePath().normalize();
         List<Pair<Path, ReplayMetaData>> published = new java.util.ArrayList<>(outputPaths.size());
+        String recordingName = FilenameUtils.getBaseName(outputPath.getFileName().toString());
+        String publishName = this.publishName;
 
         for (Pair<Path, ReplayMetaData> output : outputPaths) {
             Path source = output.getKey().toAbsolutePath().normalize();
@@ -439,6 +443,10 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
             }
 
             String replayName = FilenameUtils.getBaseName(source.getFileName().toString());
+            if (publishName != null && replayName.startsWith(recordingName)) {
+                // Keeps the suffix by which the marker processor tells the parts of a split recording apart
+                replayName = publishName + replayName.substring(recordingName.length());
+            }
             Path destination = Utils.replayNameToPath(replayFolder, replayName);
             for (int i = 1; Files.exists(destination); i++) {
                 destination = Utils.replayNameToPath(replayFolder, replayName + " (" + i + ")");
@@ -645,6 +653,15 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
      */
     public void setSavingGuiOnDisconnect(boolean savingGuiOnDisconnect) {
         this.savingGuiOnDisconnect = savingGuiOnDisconnect;
+    }
+
+    /**
+     * Names the finished replay, instead of after the time the recording started. Only applies when the recording is
+     * moved to the replay folder directly; the saving/rename GUI leaves naming to the player. May be called from any
+     * thread until the recording has finished saving.
+     */
+    public void setReplayName(String replayName) {
+        this.publishName = replayName;
     }
 
     public class DecodedPacketListener extends ChannelDuplexHandler {

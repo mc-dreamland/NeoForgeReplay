@@ -60,7 +60,11 @@ public class ReplayModRender extends EventRegistrations implements Module {
     }
 
     public Path getRenderSettingsPath() {
+        //#if MC==12111 && FABRIC<=0
+        //$$ return com.replaymod.core.files.ConfigFiles.resolve("replaymod-rendersettings.json");
+        //#else
         return core.getMinecraft().runDirectory.toPath().resolve("config/replaymod-rendersettings.json");
+        //#endif
     }
 
     public List<RenderJob> getRenderQueue() {

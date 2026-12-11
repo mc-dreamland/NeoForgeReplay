@@ -7,7 +7,6 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.replaymod.core.KeyBindingRegistry;
 import com.replaymod.core.Module;
 import com.replaymod.core.ReplayMod;
-import com.replaymod.core.utils.ModCompat;
 import com.replaymod.core.versions.MCVer;
 import com.replaymod.core.versions.MCVer.Keyboard;
 import com.replaymod.replay.camera.CameraController;
@@ -15,7 +14,6 @@ import com.replaymod.replay.camera.CameraControllerRegistry;
 import com.replaymod.replay.camera.CameraEntity;
 import com.replaymod.replay.camera.ClassicCameraController;
 import com.replaymod.replay.camera.VanillaCameraController;
-import com.replaymod.replay.gui.screen.GuiModCompatWarning;
 import com.replaymod.replay.handler.GuiHandler;
 import com.replaymod.replaystudio.data.Marker;
 import com.replaymod.replaystudio.replay.ReplayFile;
@@ -160,29 +158,14 @@ public class ReplayModReplay implements Module {
     }
 
     public void startReplay(ReplayFile replayFile) throws IOException {
-        startReplay(replayFile, true, true);
+        startReplay(replayFile, true);
     }
 
-    public ReplayHandler startReplay(ReplayFile replayFile, boolean checkModCompat, boolean asyncMode) throws IOException {
+    public ReplayHandler startReplay(ReplayFile replayFile, boolean asyncMode) throws IOException {
         if (replayHandler != null) {
             replayHandler.endReplay();
         }
-        if (checkModCompat) {
-            ModCompat.ModInfoDifference modDifference = new ModCompat.ModInfoDifference(replayFile.getModInfo());
-            if (!modDifference.getMissing().isEmpty() || !modDifference.getDiffering().isEmpty()) {
-                GuiModCompatWarning screen = new GuiModCompatWarning(modDifference);
-                screen.loadButton.onClick(() -> {
-                    try {
-                        startReplay(replayFile, false, asyncMode);
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    }
-                });
-                screen.display();
-                return null;
-            }
-        }
-        if (ReplaySessionHooks.prepareReplayLaunch(() -> startReplay(replayFile, false, asyncMode))) {
+        if (ReplaySessionHooks.prepareReplayLaunch(() -> startReplay(replayFile, asyncMode))) {
             return null;
         }
         replayHandler = new ReplayHandler(replayFile, asyncMode);

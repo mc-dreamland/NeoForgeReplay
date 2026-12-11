@@ -17,6 +17,10 @@
     //#if MC>=11800
     //$$ "Mixin_FixEntityNotTracking",
     //#endif
+    //#if MC==12111 && FABRIC<=0
+    //$$ "Mixin_ExitReplayOnLobbyCommand",
+    //$$ "Mixin_ExitReplayOnQuit",
+    //#endif
     //#if MC>=11600
     "Mixin_MoveRealmsButton",
     //#endif

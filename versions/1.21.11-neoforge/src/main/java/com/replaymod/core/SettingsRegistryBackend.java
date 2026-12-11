@@ -29,9 +29,7 @@ class SettingsRegistryBackend {
     private static final Logger LOGGER = LogManager.getLogger();
     private final Map<SettingsRegistry.SettingKey<?>, Object> settings;
 
-    // Use FMLPaths.GAMEDIR instead of Minecraft.getInstance().runDirectory so this
-    // can be resolved during @Mod construction before the Minecraft instance exists.
-    private final Path configFile = FMLPaths.GAMEDIR.get().resolve("config/replaymod.json");
+    private final Path configFile = com.replaymod.core.files.ConfigFiles.resolve("replaymod.json");
 
     SettingsRegistryBackend(Map<SettingsRegistry.SettingKey<?>, Object> settings) {
         this.settings = settings;

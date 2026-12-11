@@ -32,6 +32,7 @@ public class ReplayModBackend {
         mod.initModules();
         NeoForgeEventBridge.register();
         new KonamiCode().register();
+        ObsOverlayCompat.register();
         modEventBus.addListener(this::registerKeyMappings);
         modEventBus.addListener(this::addPackFinders);
         modEventBus.addListener(this::registerPayloadHandlers);
