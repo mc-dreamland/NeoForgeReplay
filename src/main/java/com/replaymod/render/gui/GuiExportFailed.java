@@ -99,7 +99,8 @@ public class GuiExportFailed extends GuiScreen {
                         oldSettings.getAntiAliasing(),
                         oldSettings.getExportCommand(),
                         oldSettings.getEncodingPreset().getValue(),
-                        oldSettings.isHighPerformance()
+                        oldSettings.isHighPerformance(),
+                        oldSettings.isExportAudio()
                 ));
             }));
         }

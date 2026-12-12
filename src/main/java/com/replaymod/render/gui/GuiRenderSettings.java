@@ -152,6 +152,9 @@ public class GuiRenderSettings extends AbstractGuiPopup<GuiRenderSettings> {
     public final GuiCheckbox alphaCheckbox = new GuiCheckbox()
             .setI18nLabel("replaymod.gui.rendersettings.includealpha");
 
+    public final GuiCheckbox audioCheckbox = new GuiCheckbox()
+            .setI18nLabel("replaymod.gui.rendersettings.exportaudio");
+
     public final GuiPanel stabilizePanel = new GuiPanel().setLayout(new HorizontalLayout().setSpacing(10));
     public final GuiCheckbox stabilizeYaw = new GuiCheckbox(stabilizePanel)
             .setI18nLabel("replaymod.gui.yaw");
@@ -191,7 +194,11 @@ public class GuiRenderSettings extends AbstractGuiPopup<GuiRenderSettings> {
             .setSize(200, 20).setValues(RenderSettings.AntiAliasing.values()).setSelected(RenderSettings.AntiAliasing.NONE);
 
     public final GuiPanel advancedPanel = new GuiPanel().setLayout(new VerticalLayout().setSpacing(15))
-            .addElements(null, nametagCheckbox, alphaCheckbox, new GuiPanel().setLayout(
+            .addElements(null, nametagCheckbox, alphaCheckbox,
+                    //#if MC==12111 && FABRIC<=0
+                    //$$ audioCheckbox,
+                    //#endif
+                    new GuiPanel().setLayout(
                     new GridLayout().setCellsEqualSize(false).setColumns(2).setSpacingX(5).setSpacingY(15))
                     .addElements(new GridLayout.Data(0, 0.5),
                             new GuiLabel().setI18nText("replaymod.gui.rendersettings.stabilizecamera"), stabilizePanel,
@@ -404,6 +411,7 @@ public class GuiRenderSettings extends AbstractGuiPopup<GuiRenderSettings> {
         exportCommand.setEnabled(isFFmpeg);
         exportArguments.setEnabled(isFFmpeg);
         antiAliasingDropdown.setEnabled(isFFmpeg);
+        audioCheckbox.setEnabled(!isBlend);
 
         if (isEXR || isPNG) {
             depthMap.setEnabled().setTooltip(null);
@@ -527,6 +535,7 @@ public class GuiRenderSettings extends AbstractGuiPopup<GuiRenderSettings> {
         outputFileButton.setLabel(this.outputFile.getName());
         nametagCheckbox.setChecked(settings.isRenderNameTags());
         alphaCheckbox.setChecked(settings.isIncludeAlphaChannel());
+        audioCheckbox.setChecked(settings.isExportAudio());
         stabilizeYaw.setChecked(settings.isStabilizeYaw());
         stabilizePitch.setChecked(settings.isStabilizePitch());
         stabilizeRoll.setChecked(settings.isStabilizeRoll());
@@ -577,7 +586,8 @@ public class GuiRenderSettings extends AbstractGuiPopup<GuiRenderSettings> {
                 serialize || antiAliasingDropdown.isEnabled() ? antiAliasingDropdown.getSelectedValue() : RenderSettings.AntiAliasing.NONE,
                 exportCommand.getText(),
                 exportArguments.getText(),
-                highPerformance
+                highPerformance,
+                audioCheckbox.isChecked()
         );
     }
 

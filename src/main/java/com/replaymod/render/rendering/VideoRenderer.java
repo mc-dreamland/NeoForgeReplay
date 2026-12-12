@@ -126,6 +126,9 @@ public class VideoRenderer implements RenderInfo {
     private boolean mouseWasGrabbed;
     private boolean debugInfoWasShown;
     private Map<SoundCategory, Float> originalSoundLevels;
+    //#if MC==12111 && FABRIC<=0
+    //$$ private com.replaymod.render.audio.RenderAudioCapture audioCapture;
+    //#endif
 
     private TimelinePlayer timelinePlayer;
     private Future<Void> timelinePlayerFuture;
@@ -206,6 +209,19 @@ public class VideoRenderer implements RenderInfo {
      * @return {@code true} if rendering was successful, {@code false} if the user aborted rendering (or the window was closed)
      */
     public boolean renderVideo() throws Throwable {
+        //#if MC==12111 && FABRIC<=0
+        //$$ try {
+        //$$     return doRenderVideo();
+        //$$ } finally {
+        //$$     // The speakers stay silent for as long as the audio is being exported
+        //$$     stopAudioCapture();
+        //$$ }
+        //#else
+        return doRenderVideo();
+        //#endif
+    }
+
+    private boolean doRenderVideo() throws Throwable {
         ReplayRenderCallback.Pre.EVENT.invoker().beforeRendering(this);
 
         setup();
@@ -241,6 +257,11 @@ public class VideoRenderer implements RenderInfo {
                     replayTime += 50;
                     replayHandler.getReplaySender().sendPacketsTill(replayTime);
                     tick();
+                    //#if MC==12111 && FABRIC<=0
+                    //$$ if (audioCapture != null) {
+                    //$$     audioCapture.skip(50);
+                    //$$ }
+                    //#endif
                 }
             }
         }
@@ -250,6 +271,10 @@ public class VideoRenderer implements RenderInfo {
         //#endif
 
         renderingPipeline.run();
+
+        //#if MC==12111 && FABRIC<=0
+        //$$ renderAudioOfLastFrame();
+        //#endif
 
         //#if MC >= 26.1
         //$$ if (((com.replaymod.core.mixin.BlockableEventLoopAccessor) mc).getDelayedCrash() != null) {
@@ -284,6 +309,10 @@ public class VideoRenderer implements RenderInfo {
 
     @Override
     public float updateForNextFrame() {
+        //#if MC==12111 && FABRIC<=0
+        //$$ renderAudioOfLastFrame();
+        //#endif
+
         // because the jGui lib uses Minecraft's displayWidth and displayHeight values, update these temporarily
         guiWindow.bind();
 
@@ -383,12 +412,31 @@ public class VideoRenderer implements RenderInfo {
         //$$ Mouse.setGrabbed(false);
         //#endif
 
-        // Mute all sounds except GUI sounds (buttons, etc.)
+        //#if MC==12111 && FABRIC<=0
+        //$$ if (settings.isExportAudio() && settings.getRenderMethod() != RenderSettings.RenderMethod.BLEND) {
+        //$$     try {
+        //$$         audioCapture = com.replaymod.render.audio.RenderAudioCapture.start(settings);
+        //$$     } catch (IOException e) {
+        //$$         setFailure(e);
+        //$$     }
+        //$$ }
+        //$$ boolean exportingAudio = audioCapture != null;
+        //#else
+        boolean exportingAudio = false;
+        //#endif
+
         originalSoundLevels = new EnumMap<>(SoundCategory.class);
-        for (SoundCategory category : SoundCategory.values()) {
-            if (category != SoundCategory.MASTER) {
-                originalSoundLevels.put(category, mc.options.getSoundVolume(category));
-                mc.options.setSoundVolume(category, 0);
+        if (exportingAudio) {
+            // How loud the user likes their speakers is of no concern to the exported audio
+            originalSoundLevels.put(SoundCategory.MASTER, mc.options.getSoundVolume(SoundCategory.MASTER));
+            mc.options.setSoundVolume(SoundCategory.MASTER, 1);
+        } else {
+            // Mute all sounds except GUI sounds (buttons, etc.)
+            for (SoundCategory category : SoundCategory.values()) {
+                if (category != SoundCategory.MASTER) {
+                    originalSoundLevels.put(category, mc.options.getSoundVolume(category));
+                    mc.options.setSoundVolume(category, 0);
+                }
             }
         }
 
@@ -453,6 +501,19 @@ public class VideoRenderer implements RenderInfo {
             //$$ mc.mouseHelper.grabMouseCursor();
             //#endif
         }
+        //#if MC==12111 && FABRIC<=0
+        //$$ boolean audioExported = audioCapture != null;
+        //$$ stopAudioCapture();
+        //$$ if (audioExported && !hasFailed() && ffmpegWriter != null) {
+        //$$     try {
+        //$$         java.io.File video = ffmpegWriter.getVideoFile();
+        //$$         com.replaymod.render.audio.AudioMuxer.mux(settings, video,
+        //$$                 com.replaymod.render.audio.RenderAudioCapture.audioFile(settings.getOutputFile()));
+        //$$     } catch (FFmpegWriter.FFmpegStartupException e) {
+        //$$         setFailure(e);
+        //$$     }
+        //$$ }
+        //#endif
         for (Map.Entry<SoundCategory, Float> entry : originalSoundLevels.entrySet()) {
             mc.options.setSoundVolume(entry.getKey(), entry.getValue());
         }
@@ -529,6 +590,33 @@ public class VideoRenderer implements RenderInfo {
 
         mc.currentScreen = gui.toMinecraft();
     }
+
+    //#if MC==12111 && FABRIC<=0
+    //$$ /** Called once the frame counted last by {@link #framesDone} has been rendered, as it settles where the camera is. */
+    //$$ private void renderAudioOfLastFrame() {
+    //$$     if (audioCapture == null || framesDone == 0 || hasFailed()) {
+    //$$         return;
+    //$$     }
+    //$$     try {
+    //$$         audioCapture.renderFrame();
+    //$$     } catch (IOException e) {
+    //$$         setFailure(e);
+    //$$     }
+    //$$ }
+    //$$
+    //$$ private void stopAudioCapture() {
+    //$$     if (audioCapture == null) {
+    //$$         return;
+    //$$     }
+    //$$     try {
+    //$$         audioCapture.close();
+    //$$     } catch (IOException e) {
+    //$$         setFailure(e);
+    //$$     } finally {
+    //$$         audioCapture = null;
+    //$$     }
+    //$$ }
+    //#endif
 
     private void tick() {
         //#if MC >= 1.21.11

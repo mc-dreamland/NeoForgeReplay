@@ -167,6 +167,7 @@ public class RenderSettings {
     private final String exportArguments;
 
     private final boolean highPerformance;
+    private final boolean exportAudio;
 
     public RenderSettings() {
         this(
@@ -191,7 +192,9 @@ public class RenderSettings {
                 RenderSettings.AntiAliasing.NONE,
                 "",
                 RenderSettings.EncodingPreset.MP4_CUSTOM.getValue(),
-                false
+                false,
+                // Also what settings saved before this option existed get, as Gson starts out from this constructor
+                true
         );
     }
 
@@ -217,7 +220,8 @@ public class RenderSettings {
             AntiAliasing antiAliasing,
             String exportCommand,
             String exportArguments,
-            boolean highPerformance
+            boolean highPerformance,
+            boolean exportAudio
     ) {
         this.renderMethod = renderMethod;
         this.encodingPreset = encodingPreset;
@@ -241,6 +245,7 @@ public class RenderSettings {
         this.exportCommand = exportCommand;
         this.exportArguments = exportArguments;
         this.highPerformance = highPerformance;
+        this.exportAudio = exportAudio;
     }
 
     public RenderSettings withEncodingPreset(EncodingPreset encodingPreset) {
@@ -266,7 +271,8 @@ public class RenderSettings {
                 antiAliasing,
                 exportCommand,
                 exportArguments,
-                highPerformance
+                highPerformance,
+                exportAudio
         );
     }
 
@@ -484,6 +490,10 @@ public class RenderSettings {
         return highPerformance;
     }
 
+    public boolean isExportAudio() {
+        return exportAudio;
+    }
+
     @Override
     public String toString() {
         return "RenderSettings{" +
@@ -510,6 +520,7 @@ public class RenderSettings {
                 ", exportArgumentsPreBgra='" + exportArgumentsPreBgra + '\'' +
                 ", exportArguments='" + exportArguments + '\'' +
                 ", highPerformance=" + highPerformance +
+                ", exportAudio=" + exportAudio +
                 '}';
     }
 }

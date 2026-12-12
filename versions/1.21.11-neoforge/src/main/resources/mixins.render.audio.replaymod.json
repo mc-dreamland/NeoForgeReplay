@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "package": "com.replaymod.render.audio.mixin",
+  "client": [
+    "Mixin_ExportedSounds",
+    "Mixin_LoopbackSoundDevice",
+    "SoundEngineAccessor",
+    "SoundManagerAccessor",
+    "SoundSystemAccessor"
+  ],
+  "compatibilityLevel": "JAVA_21",
+  "minVersion": "0.8",
+  "refmap": "mixins.replaymod.refmap.json"
+}
