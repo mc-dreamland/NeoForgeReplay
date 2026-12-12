@@ -828,6 +828,9 @@ public class VideoRenderer implements RenderInfo {
             pushMatrix();
             guiWindow.flip();
             popMatrix();
+            //#if MC==12111 && FABRIC<=0
+            //$$ com.replaymod.render.IxerisCompat.deliverInput();
+            //#endif
 
             //#if MC>=11400
             if (mc.mouse.isCursorLocked()) {
