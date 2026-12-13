@@ -224,6 +224,9 @@ public class GuiPathing {
     private final ReplayHandler replayHandler;
     public final GuiReplayOverlay overlay;
     private final RealtimeTimelinePlayer player;
+    //#if MC==12111 && FABRIC<=0
+    //$$ private final com.replaymod.simplepathing.desk.EditingDesk desk;
+    //#endif
 
     // Whether any error which occured during entity tracker loading has already been shown to the user
     private boolean errorShown;
@@ -377,6 +380,9 @@ public class GuiPathing {
         });
 
         startLoadingEntityTracker();
+        //#if MC==12111 && FABRIC<=0
+        //$$ desk = new com.replaymod.simplepathing.desk.EditingDesk(this, replayHandler);
+        //#endif
     }
 
     private void abortPathPlayback() {
@@ -557,6 +563,9 @@ public class GuiPathing {
 
     private Result<Timeline, String[]> preparePathsForPlayback(boolean ignoreTimeKeyframes) {
         SPTimeline spTimeline = mod.getCurrentTimeline();
+        //#if MC==12111 && FABRIC<=0
+        //$$ spTimeline = com.replaymod.simplepathing.desk.PlaybackTimeline.complete(spTimeline, replayHandler);
+        //#endif
 
         String[] errors = validatePathsForPlayback(spTimeline, ignoreTimeKeyframes);
         if (errors != null) {
@@ -718,6 +727,16 @@ public class GuiPathing {
                 }
                 break;
         }
+    }
+
+    //#if MC==12111 && FABRIC<=0
+    //$$ public com.replaymod.simplepathing.desk.EditingDesk getDesk() {
+    //$$     return desk;
+    //$$ }
+    //#endif
+
+    public RealtimeTimelinePlayer getPlayer() {
+        return player;
     }
 
     public ReplayModSimplePathing getMod() {

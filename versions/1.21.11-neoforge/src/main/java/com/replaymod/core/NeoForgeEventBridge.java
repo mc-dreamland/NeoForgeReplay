@@ -9,8 +9,11 @@ import net.minecraft.client.gui.widget.ClickableWidget;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import com.replaymod.replay.production.ProductionReplaySessionController;
+import com.replaymod.simplepathing.desk.EditingDesk;
+import com.replaymod.simplepathing.desk.PreviewViewport;
 
 import java.util.ArrayList;
 
@@ -23,6 +26,7 @@ public class NeoForgeEventBridge {
         NeoForge.EVENT_BUS.addListener(NeoForgeEventBridge::onScreenOpening);
         NeoForge.EVENT_BUS.addListener(NeoForgeEventBridge::onRenderGui);
         NeoForge.EVENT_BUS.addListener(NeoForgeEventBridge::onScreenRenderPost);
+        NeoForge.EVENT_BUS.addListener(NeoForgeEventBridge::onComputeFov);
     }
 
     private static void onScreenInitPre(ScreenEvent.Init.Pre event) {
@@ -44,9 +48,17 @@ public class NeoForgeEventBridge {
     }
 
     private static void onRenderGui(RenderGuiEvent.Post event) {
+        // The hud is all there is to preview, what our overlays add to it goes on top
+        PreviewViewport.endHud(event.getGuiGraphics());
         RenderHudCallback.EVENT.invoker().renderHud(
                 event.getGuiGraphics(),
                 event.getPartialTick().getTickProgress(true));
+    }
+
+    private static void onComputeFov(ViewportEvent.ComputeFov event) {
+        if (event.usedConfiguredFov()) {
+            event.setFOV(EditingDesk.adjustFov(event.getFOV()));
+        }
     }
 
     private static void onScreenRenderPost(ScreenEvent.Render.Post event) {

@@ -200,6 +200,8 @@ public class ReplayHandler {
      * The position at which the camera should be located after the next jump.
      */
     private Location targetCameraPosition;
+    /** Not part of a {@link Location}, yet just as lost when the camera entity is replaced. */
+    private float targetCameraRoll;
 
     private UUID spectating;
 
@@ -549,6 +551,7 @@ public class ReplayHandler {
         CameraEntity cam = getCameraEntity();
         if (cam != null) {
             targetCameraPosition = new Location(cam.getX(), cam.getY(), cam.getZ(), cam.yaw, cam.pitch);
+            targetCameraRoll = cam.roll;
         } else {
             targetCameraPosition = null;
         }
@@ -671,10 +674,18 @@ public class ReplayHandler {
         CameraEntity cam = getCameraEntity();
         if (cam != null && targetCameraPosition != null) {
             cam.setCameraPosRot(targetCameraPosition);
+            cam.roll = targetCameraRoll;
         }
     }
 
     public void doJump(int targetTime, boolean retainCameraPosition) {
+        doJump(targetTime, retainCameraPosition, true);
+    }
+
+    /**
+     * @param showProgress whether a jump which takes a moment may put a please-wait screen in place of the last frame
+     */
+    public void doJump(int targetTime, boolean retainCameraPosition, boolean showProgress) {
         if (!getReplaySender().isAsyncMode()) {
             return; // path playback, rendering, etc. -> no jumping allowed
         }
@@ -735,6 +746,7 @@ public class ReplayHandler {
             if (cam != null) {
                 targetCameraPosition = new Location(cam.getX(), cam.getY(), cam.getZ(),
                         cam.yaw, cam.pitch);
+                targetCameraRoll = cam.roll;
             } else {
                 targetCameraPosition = null;
             }
@@ -905,19 +917,22 @@ public class ReplayHandler {
                 //#endif
                 popMatrix();
 
-                //#if MC >= 26.1
-                //$$ RenderSystem.flipFrame(null);
-                //#elseif MC>=12102
-                //$$ mc.getWindow().swapBuffers(null);
-                //#elseif MC>=11500
-                mc.getWindow().swapBuffers();
-                //#else
-                //#if MC>=11400
-                //$$ mc.window.setFullscreen(true);
-                //#else
-                //$$ Display.update();
-                //#endif
-                //#endif
+                // Drawn it has been either way, though unless it is presented the next regular frame paints over it
+                if (showProgress) {
+                    //#if MC >= 26.1
+                    //$$ RenderSystem.flipFrame(null);
+                    //#elseif MC>=12102
+                    //$$ mc.getWindow().swapBuffers(null);
+                    //#elseif MC>=11500
+                    mc.getWindow().swapBuffers();
+                    //#else
+                    //#if MC>=11400
+                    //$$ mc.window.setFullscreen(true);
+                    //#else
+                    //$$ Display.update();
+                    //#endif
+                    //#endif
+                }
 
                 // Send the packets
                 do {

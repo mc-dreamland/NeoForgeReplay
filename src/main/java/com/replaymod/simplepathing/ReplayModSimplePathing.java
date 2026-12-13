@@ -109,6 +109,11 @@ public class ReplayModSimplePathing extends EventRegistrations implements Module
         keyTimeKeyframe = core.getKeyBindingRegistry().registerKeyBinding("replaymod.input.timekeyframe", Keyboard.KEY_O, () -> {
             if (guiPathing != null) guiPathing.toggleKeyframe(SPPath.TIME, false);
         }, true);
+        //#if MC==12111 && FABRIC<=0
+        //$$ core.getKeyBindingRegistry().registerKeyBinding("replaymod.input.deskkeyframe", Keyboard.KEY_B, () -> {
+        //$$     if (guiPathing != null) guiPathing.getDesk().addKeyframe();
+        //$$ }, true);
+        //#endif
         core.getKeyBindingRegistry().registerKeyBinding("replaymod.input.bothkeyframes", 0, () -> {
             if (guiPathing != null) {
                 guiPathing.toggleKeyframe(SPPath.TIME, false);
@@ -149,18 +154,18 @@ public class ReplayModSimplePathing extends EventRegistrations implements Module
     { on(ReplayOpenedCallback.EVENT, this::onReplayOpened); }
     private void onReplayOpened(ReplayHandler replayHandler) {
         ReplayFile replayFile = replayHandler.getReplayFile();
+        Timeline timeline = null;
         try {
             synchronized (replayFile) {
-                Timeline timeline = replayFile.getTimelines(new SPTimeline()).get("");
-                if (timeline != null) {
-                    setCurrentTimeline(new SPTimeline(timeline), false);
-                } else {
-                    setCurrentTimeline(new SPTimeline(), false);
-                }
+                timeline = replayFile.getTimelines(new SPTimeline()).get("");
             }
         } catch (IOException e) {
-            throw new CrashException(CrashReport.create(e, "Reading timeline"));
+            // E.g. keyframes of a kind only a newer version knows. Nothing to refuse to play the recording over, and
+            // as saving goes through the stored timelines as well, they are left as they are.
+            LOGGER.error("Reading timeline:", e);
+            core.printWarningToChat("Error loading timeline: " + e.getMessage());
         }
+        setCurrentTimeline(timeline != null ? new SPTimeline(timeline) : new SPTimeline(), false);
 
         guiPathing = new GuiPathing(core, this, replayHandler);
 

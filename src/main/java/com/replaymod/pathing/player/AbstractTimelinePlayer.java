@@ -126,6 +126,9 @@ public abstract class AbstractTimelinePlayer extends EventRegistrations {
         timeline.applyToGame(time, replayHandler);
         // Apply a second time in case same of the packets have moved the camera from where it was
         timeline.applyToGame(time, replayHandler);
+        //#if MC==12111 && FABRIC<=0
+        //$$ com.replaymod.simplepathing.desk.LensProperty.applyAll(timeline, time, replayHandler);
+        //#endif
 
         // Update minecraft timer
         long replayTime = replayHandler.getReplaySender().currentTimeStamp();

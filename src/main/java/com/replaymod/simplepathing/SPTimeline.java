@@ -592,6 +592,9 @@ public class SPTimeline implements PathingRegistry {
         timeline.registerProperty(CameraProperties.ROTATION);
         timeline.registerProperty(SpectatorProperty.PROPERTY);
         timeline.registerProperty(ExplicitInterpolationProperty.PROPERTY);
+        //#if MC==12111 && FABRIC<=0
+        //$$ com.replaymod.simplepathing.desk.LensProperty.registerAll(timeline);
+        //#endif
 
         return timeline;
     }
