@@ -48,6 +48,11 @@ public class EntityRendererHandler extends EventRegistrations implements WorldRe
 
     private long fakeFinishTimeNano;
 
+    //#if MC==12111 && FABRIC<=0
+    //$$ private static final long SETTLE_TIME_NANOS = 3_000_000_000L;
+    //$$ private boolean settled;
+    //#endif
+
     public EntityRendererHandler(RenderSettings settings, RenderInfo renderInfo) {
         this.settings = settings;
         this.renderInfo = renderInfo;
@@ -74,6 +79,16 @@ public class EntityRendererHandler extends EventRegistrations implements WorldRe
             offsetMillis = renderInfo.getFramesDone() * 1_000L / settings.getFramesPerSecond();
         }
         long frameStartTimeNano = startTime + offsetMillis * 1_000_000L;
+        //#if MC==12111 && FABRIC<=0
+        //$$ if (!settled) {
+        //$$     // What the camera gets to see first has only just come into view as far as the game can tell, and mods
+        //$$     // tend to animate that, like TACZ a gun being drawn. In the replay it has been there all along, so the
+        //$$     // video begins once that is over.
+        //$$     settled = true;
+        //$$     renderWorld(partialTicks, frameStartTimeNano);
+        //$$ }
+        //$$ frameStartTimeNano += SETTLE_TIME_NANOS;
+        //#endif
         renderWorld(partialTicks, frameStartTimeNano);
     }
 

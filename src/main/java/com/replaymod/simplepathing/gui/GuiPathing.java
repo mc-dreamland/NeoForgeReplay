@@ -104,7 +104,7 @@ public class GuiPathing {
         public void run() {
             abortPathPlayback();
             GuiScreen screen = GuiRenderSettings.createBaseScreen();
-            new GuiRenderQueue(screen, replayHandler, () -> preparePathsForPlayback(false)) {
+            new GuiRenderQueue(screen, replayHandler, () -> preparePathsForPlayback(false, true)) {
                 @Override
                 protected void close() {
                     super.close();
@@ -266,7 +266,7 @@ public class GuiPathing {
                 } else {
                     boolean ignoreTimeKeyframes = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT);
 
-                    Timeline timeline = preparePathsForPlayback(ignoreTimeKeyframes).okOrElse(err -> {
+                    Timeline timeline = preparePathsForPlayback(ignoreTimeKeyframes, false).okOrElse(err -> {
                         GuiInfoPopup.open(overlay, err);
                         return null;
                     });
@@ -561,10 +561,13 @@ public class GuiPathing {
         }).start();
     }
 
-    private Result<Timeline, String[]> preparePathsForPlayback(boolean ignoreTimeKeyframes) {
+    /** @param export whether the timeline is for a video to be rendered from, as opposed to being played right here */
+    private Result<Timeline, String[]> preparePathsForPlayback(boolean ignoreTimeKeyframes, boolean export) {
         SPTimeline spTimeline = mod.getCurrentTimeline();
         //#if MC==12111 && FABRIC<=0
-        //$$ spTimeline = com.replaymod.simplepathing.desk.PlaybackTimeline.complete(spTimeline, replayHandler);
+        //$$ spTimeline = export
+        //$$         ? com.replaymod.simplepathing.desk.PlaybackTimeline.forExport(spTimeline, replayHandler)
+        //$$         : com.replaymod.simplepathing.desk.PlaybackTimeline.complete(spTimeline, replayHandler);
         //#endif
 
         String[] errors = validatePathsForPlayback(spTimeline, ignoreTimeKeyframes);

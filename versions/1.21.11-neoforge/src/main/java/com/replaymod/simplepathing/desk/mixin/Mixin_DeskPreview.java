@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Has the game appear in the preview of the {@link EditingDesk} rather than all over the window, see
  * {@link PreviewViewport}.
  * <p>
- * This is about the frames the game presents only. Videos are rendered by calling for the world directly.
+ * Videos are rendered through here as well, for which the desk leaves the game alone.
  */
 @Mixin(GameRenderer.class)
 public abstract class Mixin_DeskPreview {

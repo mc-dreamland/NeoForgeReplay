@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "com.replaymod.compat.tacz.mixin",
+  "client": [
+    "Mixin_VideoTime",
+    "Mixin_VideoTime_HeldItem"
+  ],
+  "compatibilityLevel": "JAVA_21",
+  "minVersion": "0.8",
+  "refmap": "mixins.replaymod.refmap.json"
+}

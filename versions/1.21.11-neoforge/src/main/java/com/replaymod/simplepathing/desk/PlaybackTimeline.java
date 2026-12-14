@@ -1,12 +1,14 @@
 package com.replaymod.simplepathing.desk;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.replaymod.pathing.properties.CameraProperties;
 import com.replaymod.pathing.properties.SpectatorProperty;
 import com.replaymod.replay.ReplayHandler;
 import com.replaymod.replay.camera.CameraEntity;
 import com.replaymod.replaystudio.pathing.path.Keyframe;
 import com.replaymod.replaystudio.pathing.path.Path;
-import com.replaymod.replaystudio.pathing.path.Timeline;
 import com.replaymod.replaystudio.pathing.serialize.TimelineSerialization;
 import com.replaymod.simplepathing.InterpolatorType;
 import com.replaymod.simplepathing.SPTimeline;
@@ -27,11 +29,24 @@ public final class PlaybackTimeline {
 
     /** @return the given timeline if it is fit for playback already or beyond help, a completed copy otherwise */
     public static SPTimeline complete(SPTimeline project, ReplayHandler handler) {
-        return complete(project, handler.getReplayDuration(), handler.getCameraEntity());
+        return complete(project, handler.getReplayDuration(), handler.getCameraEntity(), false);
     }
 
-    /** @param camera where to have the camera if the timeline does not say, may be {@code null} */
-    static SPTimeline complete(SPTimeline project, int duration, CameraEntity camera) {
+    /**
+     * A video is rendered from the very beginning of its timeline, whereas what the user has keyed is what they want
+     * to see of the replay, and no more.
+     *
+     * @return as with {@link #complete(SPTimeline, ReplayHandler)}, yet beginning with the first keyframe there is
+     */
+    public static SPTimeline forExport(SPTimeline project, ReplayHandler handler) {
+        return complete(project, handler.getReplayDuration(), handler.getCameraEntity(), true);
+    }
+
+    /**
+     * @param camera where to have the camera if the timeline does not say, may be {@code null}
+     * @param fromFirstKeyframe whether the result is to begin with the first keyframe, as opposed to keeping its times
+     */
+    static SPTimeline complete(SPTimeline project, int duration, CameraEntity camera, boolean fromFirstKeyframe) {
         long start = Long.MAX_VALUE;
         long end = -1;
         for (Path path : project.getTimeline().getPaths()) {
@@ -43,41 +58,53 @@ public final class PlaybackTimeline {
         if (end < 0) {
             return project; // nothing to play
         }
-        if (start == end) {
+        long from = fromFirstKeyframe ? start : 0;
+        if (from == end) {
             // A lone moment in time, give it some room to be watched and rendered
-            end = Math.max(end, Math.max(1, Math.min(1000, duration)));
+            end = from + Math.max(1, Math.min(1000, duration));
         }
 
         Path timePath = project.getTimePath();
-        if (!project.getPositionPath().getSegments().isEmpty()
+        if (from == 0 && !project.getPositionPath().getSegments().isEmpty()
                 && timePath.getKeyframe(0) != null && timePath.getKeyframe(end) != null) {
             return project;
         }
 
-        SPTimeline copy = copy(project);
+        SPTimeline copy = copy(project, 0);
         // Only ever applies to the stretches added below, across each of which the camera stays put
         copy.setDefaultInterpolatorType(InterpolatorType.LINEAR);
-        if (project.getEntityTracker() != null) {
-            copy.setEntityTracker(project.getEntityTracker());
-        }
-        completeTime(project, copy, duration, (int) end);
-        completePosition(copy, camera, end);
-        return copy;
+        completeTime(project, copy, duration, (int) from, (int) end);
+        completePosition(copy, camera, from, end);
+        return from == 0 ? copy : copy(copy, -from);
     }
 
-    private static SPTimeline copy(SPTimeline project) {
+    /** @param shift by how much to move every keyframe of the copy along the timeline */
+    private static SPTimeline copy(SPTimeline project, long shift) {
         try {
             TimelineSerialization serialization = new TimelineSerialization(project, null);
             String serialized = serialization.serialize(Collections.singletonMap("", project.getTimeline()));
-            Timeline timeline = serialization.deserialize(serialized).get("");
-            return new SPTimeline(timeline);
+            if (shift != 0) {
+                JsonObject root = JsonParser.parseString(serialized).getAsJsonObject();
+                for (JsonElement path : root.getAsJsonArray("")) {
+                    for (JsonElement element : path.getAsJsonObject().getAsJsonArray("keyframes")) {
+                        JsonObject keyframe = element.getAsJsonObject();
+                        keyframe.addProperty("time", keyframe.get("time").getAsLong() + shift);
+                    }
+                }
+                serialized = root.toString();
+            }
+            SPTimeline copy = new SPTimeline(serialization.deserialize(serialized).get(""));
+            if (project.getEntityTracker() != null) {
+                copy.setEntityTracker(project.getEntityTracker());
+            }
+            return copy;
         } catch (IOException e) {
             throw new IllegalStateException("Copying timeline", e);
         }
     }
 
     /** Spells out what {@link ReplayClock} assumes of the time before the first and after the last time keyframe. */
-    private static void completeTime(SPTimeline project, SPTimeline copy, int duration, int end) {
+    private static void completeTime(SPTimeline project, SPTimeline copy, int duration, int from, int end) {
         Collection<Keyframe> keyframes = project.getTimePath().getKeyframes();
         int first = -1;
         int last = -1;
@@ -88,21 +115,21 @@ public final class PlaybackTimeline {
             last = (int) keyframe.getTime();
         }
 
-        if (first != 0) {
-            copy.addTimeKeyframe(0, ReplayClock.replayTimeAt(project, 0, duration));
-            if (first > 0) {
+        if (first != from) {
+            copy.addTimeKeyframe(from, ReplayClock.replayTimeAt(project, from, duration));
+            if (first > from) {
                 // Counting back from the first keyframe, the replay may be at its beginning before the timeline is
                 int replayStart = first - ReplayClock.replayTimeAt(project, first, duration);
-                if (replayStart > 0 && replayStart < first) {
+                if (replayStart > from && replayStart < first) {
                     copy.addTimeKeyframe(replayStart, 0);
                 }
             }
         }
         if (last < end) {
             // and likewise at its end before the timeline is, counting on from the last one
-            int from = Math.max(0, last);
-            long replayEnd = (long) from + duration - ReplayClock.replayTimeAt(project, from, duration);
-            if (replayEnd > from && replayEnd < end) {
+            int running = Math.max(from, last);
+            long replayEnd = (long) running + duration - ReplayClock.replayTimeAt(project, running, duration);
+            if (replayEnd > running && replayEnd < end) {
                 copy.addTimeKeyframe(replayEnd, duration);
             }
             copy.addTimeKeyframe(end, ReplayClock.replayTimeAt(project, end, duration));
@@ -110,13 +137,13 @@ public final class PlaybackTimeline {
     }
 
     /** Has a camera which is keyed once or not at all stay where it is for the whole of the timeline. */
-    private static void completePosition(SPTimeline copy, CameraEntity camera, long end) {
+    private static void completePosition(SPTimeline copy, CameraEntity camera, long from, long end) {
         Path path = copy.getPositionPath();
         if (path.getKeyframes().isEmpty()) {
             if (camera == null) {
                 return; // left for the regular validation to complain about
             }
-            copy.addPositionKeyframe(0, camera.getX(), camera.getY(), camera.getZ(),
+            copy.addPositionKeyframe(from, camera.getX(), camera.getY(), camera.getZ(),
                     camera.getYaw(), camera.getPitch(), camera.roll, -1);
         }
         if (path.getKeyframes().size() == 1) {
@@ -124,7 +151,7 @@ public final class PlaybackTimeline {
             Triple<Double, Double, Double> position = only.getValue(CameraProperties.POSITION).orElseThrow(IllegalStateException::new);
             Triple<Float, Float, Float> rotation = only.getValue(CameraProperties.ROTATION).orElseThrow(IllegalStateException::new);
             int spectated = only.getValue(SpectatorProperty.PROPERTY).orElse(-1);
-            for (long time : new long[]{0, end}) {
+            for (long time : new long[]{from, end}) {
                 if (only.getTime() != time) {
                     copy.addPositionKeyframe(time, position.getLeft(), position.getMiddle(), position.getRight(),
                             rotation.getLeft(), rotation.getMiddle(), rotation.getRight(), spectated);

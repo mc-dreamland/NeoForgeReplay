@@ -2,6 +2,7 @@ package com.replaymod.simplepathing.desk;
 
 import com.replaymod.core.SettingsRegistry;
 import com.replaymod.core.events.PreRenderCallback;
+import com.replaymod.render.hooks.EntityRendererHandler;
 import com.replaymod.replay.ReplayHandler;
 import com.replaymod.replay.ReplayModReplay;
 import com.replaymod.replay.ReplaySender;
@@ -207,6 +208,10 @@ public final class EditingDesk extends EventRegistrations {
     }
 
     private boolean isPreviewShowing() {
+        // A video is rendered by the same means as the frames the game presents, yet is to get all of each frame
+        if (((EntityRendererHandler.IEntityRenderer) mc.gameRenderer).replayModRender_getHandler() != null) {
+            return false;
+        }
         return active && overlay.isVisible() && !overlay.isHidden() && !mc.options.hudHidden
                 && mc.world != null && mc.getOverlay() == null
                 && (mc.currentScreen == null || overlay.isUserInputScreenOpen());

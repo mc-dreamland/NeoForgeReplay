@@ -11,6 +11,8 @@
     "MixinConfigurationCapture",
     "MixinLoginCapture",
     "MixinReconfigurationCapture",
+    "MixinTaczBridgeJoin",
+    "MixinTaczBridgeMessages",
     "PackEntryAccessor",
     "PlayerListHudAccessor",
     "PlayerListS2CPacketAccessor",
