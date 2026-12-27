@@ -616,7 +616,7 @@ public final class EditingDesk extends EventRegistrations {
         overlay.speedSlider.setValue(next);
     }
 
-    /** Plays the path from its start, or stops it if it is playing. */
+    /** Plays the path from the playhead, or stops it if it is playing. */
     private void togglePreview() {
         if (overlay.getMaxLayer() != 0) {
             return;
@@ -640,8 +640,10 @@ public final class EditingDesk extends EventRegistrations {
 
     private void togglePathPlayback() {
         if (!pathing.getPlayer().isActive()) {
+            int start = PlaybackTimeline.previewStart(getPlayhead(), getTimeline());
             releasePlayhead();
-            pathing.timeline.setCursorPosition(0);
+            // Which is where the classic interface's button has the path set out from
+            pathing.timeline.setCursorPosition(start);
         }
         pathing.playPauseButton.getOnClick().consume(null);
     }

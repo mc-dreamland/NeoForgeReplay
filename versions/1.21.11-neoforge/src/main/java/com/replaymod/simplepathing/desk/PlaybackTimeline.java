@@ -24,6 +24,17 @@ import java.util.Collections;
  * on a copy, so none of it ends up in the user's timeline or its history.
  */
 public final class PlaybackTimeline {
+    /** @return the playhead if any of the path is left to be played from there, its very start otherwise */
+    static int previewStart(int playhead, SPTimeline project) {
+        long end = 0;
+        for (Path path : project.getTimeline().getPaths()) {
+            for (Keyframe keyframe : path.getKeyframes()) {
+                end = Math.max(end, keyframe.getTime());
+            }
+        }
+        return playhead < end ? playhead : 0;
+    }
+
     private PlaybackTimeline() {
     }
 

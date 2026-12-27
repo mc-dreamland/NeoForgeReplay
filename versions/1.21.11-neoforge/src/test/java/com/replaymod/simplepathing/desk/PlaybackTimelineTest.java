@@ -44,6 +44,21 @@ public class PlaybackTimelineTest {
     }
 
     @Test
+    public void previewStartsAtThePlayheadWhileThereIsPathLeft() {
+        SPTimeline project = project();
+        shot(project, 5_000, 60_000);
+        shot(project, 20_000, 80_000);
+
+        assertEquals(12_000, PlaybackTimeline.previewStart(12_000, project));
+        // ahead of the first keyframe is as good a place to start as any
+        assertEquals(1_000, PlaybackTimeline.previewStart(1_000, project));
+        // whereas at or past the end there would be nothing to see
+        assertEquals(0, PlaybackTimeline.previewStart(20_000, project));
+        assertEquals(0, PlaybackTimeline.previewStart(25_000, project));
+        assertEquals(0, PlaybackTimeline.previewStart(3_000, project()));
+    }
+
+    @Test
     public void exportCoversOnlyWhatIsKeyed() {
         SPTimeline project = project();
         shot(project, 60_000, 60_000);
