@@ -20,6 +20,7 @@
     //#if MC==12111 && FABRIC<=0
     //$$ "Mixin_ExitReplayOnLobbyCommand",
     //$$ "Mixin_ExitReplayOnQuit",
+    //$$ "Mixin_SkipFailedPackets",
     //#endif
     //#if MC>=11600
     "Mixin_MoveRealmsButton",
