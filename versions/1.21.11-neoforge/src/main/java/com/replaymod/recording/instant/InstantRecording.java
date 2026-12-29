@@ -107,10 +107,11 @@ public final class InstantRecording {
                 connectionEventHandler.attachRecorder(listener);
                 // Taken on the event loop like the recorder is attached, so it ends where the recorder begins
                 TaczBridgeCapture.Snapshot bridge = TaczBridgeCapture.snapshot(connection);
+                List<Packet<?>> fashion = HeyPixelFashionCapture.snapshot(connection);
                 // Queued behind every packet decoded before the recorder was attached, so the snapshot sees their
                 // effects, and ahead of every packet the recorder will save, so those come after the snapshot.
                 mc.getPacketApplyBatcher().scheduleIfPossible(() -> writeSnapshotAndGoLive(
-                        core, connectionEventHandler, listener, bridge, onStarted));
+                        core, connectionEventHandler, listener, bridge, fashion, onStarted));
             } catch (Exception e) {
                 LOGGER.error("Failed to attach instant recorder", e);
                 core.runLater(() -> abort(listener, onStarted));
@@ -121,7 +122,7 @@ public final class InstantRecording {
 
     private static void writeSnapshotAndGoLive(ReplayMod core, ConnectionEventHandler connectionEventHandler,
                                                PacketListener listener, TaczBridgeCapture.Snapshot bridge,
-                                               Consumer<PacketListener> onStarted) {
+                                               List<Packet<?>> fashion, Consumer<PacketListener> onStarted) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (connectionEventHandler.getPacketListener() != listener || mc.world == null || mc.player == null) {
             LOGGER.warn("World went away before the instant recording could start");
@@ -136,6 +137,8 @@ public final class InstantRecording {
             snapshot.resourcePacks(listener.getResourcePackRecorder(), encoder);
             // Behind the join, at which TACZ forgets about the server, and ahead of the items it is to recognize
             bridge.handshake().forEach(encoder);
+            // Behind the join as well, HeyPixel does not take some of these without a player
+            fashion.forEach(encoder);
 
             connectionEventHandler.activateRecorder(true, false, false);
             RecordingEventHandler recordingEventHandler = connectionEventHandler.getRecordingEventHandler();
@@ -147,8 +150,8 @@ public final class InstantRecording {
                     encoder.accept(state);
                 }
             });
-            LOGGER.info("Instant recording started, initial state written in {} ms ({} packets, {} of TACZ's bridge handshake)",
-                    (System.nanoTime() - start) / 1_000_000, encoder.count, bridge.handshake().size());
+            LOGGER.info("Instant recording started, initial state written in {} ms ({} packets, {} of TACZ's bridge handshake, {} of HeyPixel's fashion)",
+                    (System.nanoTime() - start) / 1_000_000, encoder.count, bridge.handshake().size(), fashion.size());
         } catch (Exception e) {
             LOGGER.error("Failed to write the initial state of the instant recording", e);
             abort(listener, onStarted);

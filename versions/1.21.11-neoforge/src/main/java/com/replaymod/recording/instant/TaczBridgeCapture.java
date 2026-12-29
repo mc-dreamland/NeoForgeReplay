@@ -119,7 +119,7 @@ public final class TaczBridgeCapture {
      * @return the channel of the given connection, or {@code null} if this is not its event loop, as is the case when
      * a packet comes by again on the main thread, or if it is the connection of a replay
      */
-    private static Channel channelOnEventLoop(ClientConnection connection) {
+    static Channel channelOnEventLoop(ClientConnection connection) {
         Channel channel = ((NetworkManagerAccessor) connection).getChannel();
         if (channel == null || channel instanceof EmbeddedChannel || !channel.eventLoop().inEventLoop()) {
             return null;
