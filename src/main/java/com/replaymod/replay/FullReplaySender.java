@@ -78,6 +78,7 @@ import net.minecraft.network.packet.s2c.play.ExperienceOrbSpawnS2CPacket;
 //#if MC>=12106
 //$$ import net.minecraft.network.packet.s2c.common.ClearDialogS2CPacket;
 //$$ import net.minecraft.network.packet.s2c.common.ShowDialogS2CPacket;
+//$$ import net.minecraft.network.packet.s2c.play.WaypointS2CPacket;
 //#endif
 
 //#if MC>=12002
@@ -204,6 +205,8 @@ public class FullReplaySender extends ChannelInboundHandlerAdapter implements Re
             //#if MC>=12106
             //$$ ShowDialogS2CPacket.class,
             //$$ ClearDialogS2CPacket.class,
+            //$$ // Recordings may lack the packet which adds a waypoint, and MC disconnects when updating an unknown one
+            //$$ WaypointS2CPacket.class,
             //#endif
             //#if MC>=11404
             PlayerActionResponseS2CPacket.class,

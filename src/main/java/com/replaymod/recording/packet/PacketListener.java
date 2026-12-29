@@ -57,6 +57,10 @@ import org.apache.logging.log4j.Logger;
 //#endif
 //#endif
 
+//#if MC>=12106
+//$$ import net.minecraft.network.packet.s2c.play.WaypointS2CPacket;
+//#endif
+
 //#if MC>=12002
 //$$ import net.minecraft.entity.EntityType;
 //$$ import net.minecraft.network.packet.s2c.play.EntitySpawnS2CPacket;
@@ -696,6 +700,14 @@ public class PacketListener extends ChannelInboundHandlerAdapter {
                 super.channelRead(ctx, msg);
                 return;
             }
+
+            //#if MC>=12106
+            //$$ // The locator bar is not part of replays, see BAD_PACKETS in FullReplaySender
+            //$$ if (msg instanceof WaypointS2CPacket) {
+            //$$     super.channelRead(ctx, msg);
+            //$$     return;
+            //$$ }
+            //#endif
 
             //#if MC<10904
             //$$ if (msg instanceof S46PacketSetCompressionLevel) {
