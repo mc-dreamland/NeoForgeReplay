@@ -1,0 +1,25 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "studio.replaydesk.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "PathingMixin",
+    "LiveKeyMixin",
+    "LensRegistryMixin",
+    "ApplyLensMixin",
+    "CloseDeskMixin",
+    "PreviewCaptureMixin",
+    "WorldTargetMixin",
+    "WorldWindowMixin",
+    "ViewBlit",
+    "CameraInputMixin",
+    "MouseMotionMixin",
+    "ScreenMixin",
+    "PathVisibilityMixin",
+    "DeskSeekMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

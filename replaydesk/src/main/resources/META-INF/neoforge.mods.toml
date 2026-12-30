@@ -1,0 +1,33 @@
+modLoader="javafml"
+loaderVersion="[10,11)"
+license="GPL-3.0-or-later"
+
+[[mods]]
+modId="replaydesk"
+version="1.6.4"
+displayName="Replay Desk"
+description="A single-timeline editing desk for Replay Mod."
+
+[[mixins]]
+config="replaydesk.mixins.json"
+
+[[dependencies.replaydesk]]
+modId="replaymod"
+type="required"
+versionRange="[@replayVersion@]"
+ordering="AFTER"
+side="CLIENT"
+
+[[dependencies.replaydesk]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.11]"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.replaydesk]]
+modId="neoforge"
+type="required"
+versionRange="[21.11,21.12)"
+ordering="NONE"
+side="CLIENT"
